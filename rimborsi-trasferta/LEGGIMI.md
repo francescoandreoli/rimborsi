@@ -70,6 +70,10 @@ Quando sposti giorni tra le trasferte, rinomini o unisci cartelle, i file su Dri
 
 **Accesso da rinnovare:** per sicurezza Google concede un accesso di circa un'ora. Se scade, l'app mostra un avviso "Ricollega" (un tocco). Nel frattempo continua a funzionare: foto e caricamenti restano in coda e non si perde nulla.
 
+### Spazio su Google Drive (v1.1.1)
+I 15 GB gratuiti di Google sono condivisi tra Gmail, Google Foto e Drive. In **Impostazioni → Spazio su Google Drive → Analizza** l'app mostra quanto occupa davvero (foto, PDF, dati) rispetto al resto dell'account e cosa può liberare: versioni vecchie delle foto ricompresse, copie doppie, file dell'app nel cestino, file OCR temporanei rimasti. **Libera** li elimina definitivamente; le foto attuali, i dati e i PDF non vengono toccati e l'app non può vedere gli altri file del tuo Drive.
+Da questa versione l'app non lascia più versioni vecchie quando aggiorna una foto e, quando elimini uno scontrino, lo cancella da Drive senza passare dal cestino.
+
 ## 5. Uso quotidiano
 
 1. **+** → foto dello scontrino → **Fine** oppure **Scatta un altro**. L'app ritaglia, raddrizza e migliora la foto. Poi legge in automatico data, esercente, categoria e importo e mette lo scontrino nel giorno giusto.

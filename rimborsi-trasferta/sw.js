@@ -4,7 +4,7 @@
  * - le chiamate a Google (Drive, accesso) passano sempre dalla rete
  * Per pubblicare un aggiornamento cambia VERSION.
  */
-const VERSION = 'rimborsi-v1.1.0';
+const VERSION = 'rimborsi-v1.1.1';
 const RUNTIME = 'rimborsi-runtime';
 const CORE = [
   './',

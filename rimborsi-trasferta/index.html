@@ -2727,7 +2727,30 @@ const Drive = (() => {
     return r.files || [];
   }
   async function about() {
-    return call('GET', API + '/about', { query: { fields: 'user(emailAddress,displayName),storageQuota(limit,usage)' } });
+    return call('GET', API + '/about', { query: { fields: 'user(emailAddress,displayName),storageQuota(limit,usage,usageInDrive,usageInDriveTrash)' } });
+  }
+  /** tutti i file creati dall'app (scope drive.file), cestinati compresi, con lo spazio reale occupato (revisioni incluse) */
+  async function listAppFiles() {
+    const out = [];
+    let pageToken = '';
+    do {
+      const query = { fields: 'nextPageToken,files(id,name,mimeType,size,quotaBytesUsed,trashed,parents,appProperties,createdTime)', pageSize: '1000', spaces: 'drive' };
+      if (pageToken) query.pageToken = pageToken;
+      const r = await call('GET', API + '/files', { query });
+      (r.files || []).forEach((f) => out.push(f));
+      pageToken = r.nextPageToken || '';
+    } while (pageToken);
+    return out;
+  }
+  /** elimina le versioni precedenti di un file (Drive le conserva fino a 30 giorni e contano nello spazio) */
+  async function pruneRevisions(id) {
+    const r = await call('GET', API + '/files/' + id + '/revisions', { query: { fields: 'revisions(id)', pageSize: '200' } });
+    const revs = (r && r.revisions) || [];
+    let n = 0;
+    for (const rv of revs.slice(0, -1)) {
+      try { await call('DELETE', API + '/files/' + id + '/revisions/' + rv.id); n++; } catch (e) { if (!e.notFound) throw e; }
+    }
+    return n;
   }
 
   /** OCR di Google: immagine -> documento Google (testo) -> esportazione testo -> eliminazione */
@@ -2751,7 +2774,7 @@ const Drive = (() => {
 
   return {
     init, onChange, hasToken, minutesLeft, connect, disconnect, consumeRedirect, resolveMode, redirectUri, isIOS, isStandalone, loadGIS,
-    ensureFolder, ensurePath, createFolder, forgetFolder, forgetFolderId, forgetFolders, uploadFile, updateMedia, patch, move, trash, remove,
+    ensureFolder, ensurePath, createFolder, forgetFolder, forgetFolderId, forgetFolders, uploadFile, updateMedia, patch, move, trash, remove, listAppFiles, pruneRevisions,
     children, hasChildren, download, findFile, findAnywhere, about, ocr, FOLDER,
   };
 })();
@@ -3590,7 +3613,7 @@ const Sync = (() => {
             if (moveNeeded || renameNeeded) await Drive.move(p.driveId, moveNeeded ? parent : null, p.driveParent, renameNeeded ? { name } : {});
             if ((p.driveVer || 0) !== (p.ver || 1)) {
               const blob = await DB.get('blobs', p.id);
-              if (blob) await Drive.updateMedia(p.driveId, blob);
+              if (blob) { await Drive.updateMedia(p.driveId, blob); await Drive.pruneRevisions(p.driveId).catch(() => {}); }
             }
           } catch (e) {
             if (e.notFound) {
@@ -3619,7 +3642,7 @@ const Sync = (() => {
     },
 
     async trash(t) {
-      try { await Drive.trash(t.key); } catch (e) { if (!e.notFound) throw e; }
+      try { await Drive.remove(t.key); } catch (e) { if (!e.notFound) throw e; }
       if (t.payload.parent) await enqueue('cleanup', t.payload.parent, {}, 5000);
     },
 
@@ -3668,10 +3691,10 @@ const Sync = (() => {
       const folder = await Drive.ensurePath(['Rimborsi', '_dati']);
       let id = await DB.get('meta', 'driveArchiveId');
       if (id) {
-        try { await Drive.updateMedia(id, blob); return; } catch (e) { if (!e.notFound) throw e; id = null; }
+        try { await Drive.updateMedia(id, blob); await Drive.pruneRevisions(id).catch(() => {}); return; } catch (e) { if (!e.notFound) throw e; id = null; }
       }
       const ex = await Drive.findFile('archivio.json', folder);
-      if (ex) { await Drive.updateMedia(ex.id, blob); await DB.put('meta', ex.id, 'driveArchiveId'); return; }
+      if (ex) { await Drive.updateMedia(ex.id, blob); await Drive.pruneRevisions(ex.id).catch(() => {}); await DB.put('meta', ex.id, 'driveArchiveId'); return; }
       const f = await Drive.uploadFile({ name: 'archivio.json', parents: [folder], mimeType: 'application/json' }, blob, { fields: 'id' });
       await DB.put('meta', f.id, 'driveArchiveId');
     },
@@ -3736,6 +3759,59 @@ const Sync = (() => {
     return { ...res, downloaded };
   }
 
+  /* ---------------- spazio su Google Drive ---------------- */
+  /** analizza i file dell'app su Drive: quanto occupano davvero e cosa si può liberare */
+  async function driveUsage() {
+    const files = await Drive.listAppFiles();
+    const q = (f) => Number(f.quotaBytesUsed || f.size || 0);
+    const sz = (f) => Number(f.size || 0);
+    const known = new Map();
+    Store.receipts().forEach((r) => r.photos.forEach((p) => { if (p.driveId) known.set(p.driveId, p.id); }));
+    const out = { total: 0, photos: 0, nPhotos: 0, pdf: 0, nPdf: 0, data: 0, other: 0, trash: 0, nTrash: 0, revisions: 0, nRev: 0, dup: 0, nDup: 0, tmp: 0, nTmp: 0, plan: { trash: [], rev: [], dup: [] } };
+    const byPid = new Map();
+    for (const f of files) {
+      if (f.mimeType === Drive.FOLDER) continue;
+      const used = q(f);
+      out.total += used;
+      if (f.trashed) { out.trash += used; out.nTrash++; out.plan.trash.push(f.id); continue; }
+      if (/^ocr-\d+/.test(f.name || '')) { out.tmp += used; out.nTmp++; out.plan.trash.push(f.id); continue; }
+      const extra = used - sz(f);
+      if (sz(f) && extra > 2048) { out.revisions += extra; out.nRev++; out.plan.rev.push(f.id); }
+      const pid = f.appProperties && f.appProperties.pid;
+      if (pid) {
+        if (!byPid.has(pid)) byPid.set(pid, []);
+        byPid.get(pid).push(f);
+        out.photos += used; out.nPhotos++;
+      } else if (f.mimeType === 'application/pdf') { out.pdf += used; out.nPdf++; }
+      else if (f.name === 'archivio.json') out.data += used;
+      else out.other += used;
+    }
+    // copie doppie della stessa foto: tengo quella collegata all'app (o la più recente)
+    for (const [, list] of byPid) {
+      if (list.length < 2) continue;
+      const keep = list.find((f) => known.has(f.id)) || list.slice().sort((a, b) => String(b.createdTime).localeCompare(String(a.createdTime)))[0];
+      list.filter((f) => f !== keep).forEach((f) => { out.dup += q(f); out.nDup++; out.plan.dup.push(f.id); out.photos -= q(f); out.nPhotos--; });
+    }
+    out.freeable = out.trash + out.tmp + out.revisions + out.dup;
+    return out;
+  }
+  /** libera lo spazio: elimina definitivamente cestino dell'app, file OCR temporanei, versioni vecchie, copie doppie */
+  async function driveClean(usage, onProgress = () => {}) {
+    const steps = [...usage.plan.trash.map((id) => ['del', id]), ...usage.plan.dup.map((id) => ['del', id]), ...usage.plan.rev.map((id) => ['rev', id])];
+    let i = 0; let errors = 0;
+    for (const [kind, id] of steps) {
+      onProgress(++i, steps.length);
+      try {
+        if (kind === 'del') await Drive.remove(id);
+        else await Drive.pruneRevisions(id);
+      } catch (e) {
+        if (e.auth) throw e;
+        if (!e.notFound) errors++;
+      }
+    }
+    return { done: steps.length - errors, errors };
+  }
+
   function init() {
     window.addEventListener('online', () => wake());
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') kick(500); });
@@ -3743,7 +3819,7 @@ const Sync = (() => {
     kick(800);
   }
 
-  return { init, enqueue, kick, state, onChange, resyncAll, wake, purgeDrive, retryOcrWaiting, restoreFromDrive, refresh, fileName };
+  return { init, driveUsage, driveClean, enqueue, kick, state, onChange, resyncAll, wake, purgeDrive, retryOcrWaiting, restoreFromDrive, refresh, fileName };
 })();
 
 /* ---------- 11-backup.js ---------- */
@@ -4522,7 +4598,7 @@ ACT.selDate = () => {
 };
 ACT.selDelete = async () => {
   const rs = selReceipts();
-  if (!(await confirmSheet({ title: `Eliminare ${rs.length} ${rs.length === 1 ? 'scontrino' : 'scontrini'}?`, html: 'Le foto verranno eliminate dal telefono' + (Store.driveOn() ? ' e spostate nel cestino di Google Drive.' : '.'), ok: 'Elimina', danger: true }))) return;
+  if (!(await confirmSheet({ title: `Eliminare ${rs.length} ${rs.length === 1 ? 'scontrino' : 'scontrini'}?`, html: 'Le foto verranno eliminate dal telefono' + (Store.driveOn() ? ' e definitivamente anche da Google Drive (non restano nel cestino a occupare spazio).' : '.'), ok: 'Elimina', danger: true }))) return;
   await Store.deleteReceipts(rs.map((r) => r.id));
   V.sel = null;
   toast('Eliminati');
@@ -4796,7 +4872,7 @@ ACT.dateAlt = async (el) => {
 };
 ACT.reOcr = async (el) => { await Store.requeueOcr(el.dataset.id); toast('Nuova lettura in coda'); render(true); };
 ACT.delReceipt = async (el) => {
-  if (!(await confirmSheet({ title: 'Eliminare lo scontrino?', html: 'La foto verrà eliminata dal telefono' + (Store.driveOn() ? ' e spostata nel cestino di Google Drive.' : '.'), ok: 'Elimina', danger: true }))) return;
+  if (!(await confirmSheet({ title: 'Eliminare lo scontrino?', html: 'La foto verrà eliminata dal telefono' + (Store.driveOn() ? ' e definitivamente anche da Google Drive (non resta nel cestino a occupare spazio).' : '.'), ok: 'Elimina', danger: true }))) return;
   await Store.deleteReceipts([el.dataset.id]);
   back();
   toast('Scontrino eliminato');
@@ -5481,6 +5557,15 @@ VIEWS.settings = () => {
     <button class="btn" data-act="backupRestore">${icon('download')} Ripristina da file…</button></div>
     <p class="small muted" style="margin:8px 0 0">Su iPhone scegli "Salva su File" → iCloud Drive. Consigliata una cartella "Rimborsi".</p></div>`;
 
+  // Spazio su Drive
+  if (d.enabled && d.clientId) {
+    h += `<div class="card" id="sec-drivespace"><h2>Spazio su Google Drive</h2>
+      <p class="small muted" style="margin:0 0 8px">I 15 GB gratuiti di Google sono condivisi tra Gmail, Google Foto e Drive. Qui vedi quanto occupa davvero questa app e cosa si può liberare.</p>
+      <div id="driveSpace">${V.driveUsage ? driveUsageHtml(V.driveUsage) : ''}</div>
+      <div class="stack-btns" style="margin-top:10px"><button class="btn" data-act="driveAnalyze" ${Drive.hasToken() ? '' : 'disabled'}>${icon('search')} ${V.driveUsage ? 'Ricalcola' : 'Analizza lo spazio su Drive'}</button>
+      ${V.driveUsage && V.driveUsage.freeable > 0 ? `<button class="btn primary" data-act="driveClean">${icon('trash')} Libera ${U.fmtBytes(V.driveUsage.freeable)} su Drive</button>` : ''}</div></div>`;
+  }
+
   // Spazio
   h += `<div class="card"><h2>Spazio sul telefono</h2><p class="small" id="storageInfo">Calcolo…</p><dl class="kv small" id="storageDetail"></dl>
     <div class="stack-btns" style="margin-top:10px"><button class="btn" data-act="optimize">${icon('image')} Alleggerisci le foto già salvate</button>
@@ -5505,6 +5590,53 @@ async function fillStorage() {
       <dt>Originali</dt><dd>${U.fmtBytes(st.originals)} (${st.nOriginals})</dd><dt>Miniature</dt><dd>${U.fmtBytes(st.thumbs)}</dd>${st.pdf ? `<dt>PDF in coda</dt><dd>${U.fmtBytes(st.pdf)}</dd>` : ''}`;
   } catch (e) { el.textContent = ''; }
 }
+function driveUsageHtml(u) {
+  const a = u.account || {};
+  const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  let h = '<dl class="kv small">';
+  if (a.limit) h += row('Account Google', `${U.fmtBytes(Number(a.usage))} di ${U.fmtBytes(Number(a.limit))}`);
+  if (a.usageInDrive != null) h += row('· di cui Drive', U.fmtBytes(Number(a.usageInDrive)) + (Number(a.usageInDriveTrash) ? ` (cestino ${U.fmtBytes(Number(a.usageInDriveTrash))})` : ''));
+  if (a.limit && a.usageInDrive != null) h += row('· Gmail e Google Foto', U.fmtBytes(Math.max(0, Number(a.usage) - Number(a.usageInDrive))));
+  h += row('<b>Questa app</b>', `<b>${U.fmtBytes(u.total)}</b>`);
+  h += row('· Foto scontrini', `${U.fmtBytes(u.photos)} (${u.nPhotos}${u.nPhotos ? ', media ' + U.fmtBytes(u.photos / u.nPhotos) : ''})`);
+  if (u.nPdf) h += row('· PDF generati', `${U.fmtBytes(u.pdf)} (${u.nPdf})`);
+  h += row('· Dati', U.fmtBytes(u.data + u.other));
+  if (u.revisions) h += row('· Versioni vecchie', `${U.fmtBytes(u.revisions)} (${u.nRev} file)`);
+  if (u.nDup) h += row('· Copie doppie', `${U.fmtBytes(u.dup)} (${u.nDup})`);
+  if (u.nTrash) h += row('· Nel cestino', `${U.fmtBytes(u.trash)} (${u.nTrash})`);
+  if (u.nTmp) h += row('· File OCR temporanei', `${U.fmtBytes(u.tmp)} (${u.nTmp})`);
+  h += '</dl>';
+  if (a.limit && u.total < Number(a.usage) * 0.1) h += `<div class="note info">${icon('info')}<div>Questa app occupa solo una piccola parte dello spazio. Il resto è di Gmail, Google Foto o altri file: lo vedi su <b>one.google.com/storage</b>.</div></div>`;
+  return h;
+}
+ACT.driveAnalyze = async () => {
+  const t = toast('Analisi dei file su Drive…', { sticky: true });
+  try {
+    const [u, a] = await Promise.all([Sync.driveUsage(), Drive.about().catch(() => ({}))]);
+    u.account = a.storageQuota || {};
+    V.driveUsage = u;
+    t.close();
+  } catch (e) { t.close(); toast(errMsg(e), { error: true }); }
+  render(true);
+};
+ACT.driveClean = async () => {
+  const u = V.driveUsage;
+  if (!u) return;
+  const parts = [];
+  if (u.revisions) parts.push(`versioni vecchie delle foto (${U.fmtBytes(u.revisions)})`);
+  if (u.nDup) parts.push(`${u.nDup} copie doppie (${U.fmtBytes(u.dup)})`);
+  if (u.nTrash) parts.push(`${u.nTrash} file dell'app nel cestino (${U.fmtBytes(u.trash)})`);
+  if (u.nTmp) parts.push(`${u.nTmp} file OCR temporanei (${U.fmtBytes(u.tmp)})`);
+  if (!(await confirmSheet({ title: `Liberare ${U.fmtBytes(u.freeable)} su Drive?`, html: 'Vengono eliminati definitivamente: ' + parts.join(', ') + '.<br><br>Le foto attuali degli scontrini, i dati e i PDF non vengono toccati. Altri file del tuo Drive non sono accessibili all\'app.', ok: 'Libera spazio', danger: true }))) return;
+  const t = toast('Pulizia…', { sticky: true });
+  try {
+    const r = await Sync.driveClean(u, (i, n) => t.update(`Pulizia ${i} di ${n}…`));
+    t.close();
+    toast(r.errors ? `Fatto, ${r.errors} elementi non eliminati: riprova più tardi` : 'Spazio liberato. Google può impiegare qualche minuto ad aggiornare il conteggio.', { timeout: 7000 });
+  } catch (e) { t.close(); toast(errMsg(e), { error: true }); }
+  V.driveUsage = null;
+  await ACT.driveAnalyze();
+};
 ACT.ocrNow = () => { Sync.retryOcrWaiting(); toast('Lettura avviata'); };
 ACT.syncNow = () => { Sync.resyncAll(); Sync.wake(); toast('Sincronizzazione avviata'); };
 ACT.syncRetry = () => { Sync.wake({ failedToo: true }); toast('Nuovo tentativo avviato'); };
@@ -5710,7 +5842,7 @@ ACT.purgeOrig = async () => {
 /* =====================================================================
  * app.js — avvio
  * ===================================================================== */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 
 function registerSW() {
   if (!('serviceWorker' in navigator)) return;
