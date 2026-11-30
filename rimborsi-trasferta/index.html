@@ -331,6 +331,28 @@ body.noscroll #toast-root { top: calc(var(--safe-t) + 12px); bottom: auto; }
   .th { width: 56px; height: 74px; }
 }
 
+/* ---------- editor: contrasto ---------- */
+.prev-stage { position: relative; display: grid; place-items: center; min-height: 240px; width: 100%; max-width: 520px; background: #111; border-radius: 10px; overflow: hidden; }
+.prev-stage img { display: block; max-width: 100%; max-height: calc(100vh - var(--safe-t) - var(--safe-b) - 330px); }
+.prev-busy { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.25); color: #fff; }
+.prev-busy .ic { width: 34px; height: 34px; }
+.levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; max-width: 520px; }
+.lvl { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; font-size: 14px; color: var(--ink); }
+.lvl.on { border: 2px solid var(--accent); background: var(--accent-soft); }
+.lvl .sw { width: 18px; height: 18px; border-radius: 5px; flex: none; border: 1px solid var(--line); }
+.sw0 { background: linear-gradient(135deg, #b98a5e, #6d4d33); } .sw1 { background: linear-gradient(135deg, #f0c48f, #a36a3a); }
+.sw2 { background: linear-gradient(135deg, #fff 50%, #888 50%); } .sw3 { background: linear-gradient(135deg, #fff 50%, #444 50%); }
+.sw4 { background: linear-gradient(135deg, #fff 50%, #111 50%); } .sw5 { background: linear-gradient(135deg, #fff 50%, #000 50%); border-color: #000; }
+.seg .ic { width: 16px; height: 16px; vertical-align: -3px; }
+/* ---------- date da verificare ---------- */
+.check-card { background: var(--warn-soft); }
+.rev-day { display: flex; align-items: center; gap: 10px; padding: 8px 0; cursor: pointer; border-bottom: 1px solid var(--line); }
+.check.part { background: var(--accent-soft); border-color: var(--accent); }
+.check.part .ic { opacity: 0; }
+.rrow .check { flex: none; }
+.rrow .icon-btn { width: 34px; height: 34px; color: var(--muted); }
+.rmain span.wrap { white-space: normal; }
+
 </style>
 </head>
 <body>
@@ -591,10 +613,22 @@ const DB = (() => {
   const clear = (s) => run(s, 'readwrite', (t) => { t.objectStore(s).clear(); });
   const putMany = (s, arr) => run(s, 'readwrite', (t) => { const o = t.objectStore(s); arr.forEach((v) => o.put(v)); });
   const delMany = (s, ks) => run(s, 'readwrite', (t) => { const o = t.objectStore(s); ks.forEach((k) => o.delete(k)); });
+  /** [chiave, dimensione] di tutte le immagini/PDF salvati */
+  const blobSizes = () => run('blobs', 'readonly', (t) => {
+    const out = [];
+    t.objectStore('blobs').openCursor().onsuccess = (e) => {
+      const cur = e.target.result;
+      if (!cur) return;
+      const v = cur.value;
+      out.push([String(cur.key), (v && v.size) || 0]);
+      cur.continue();
+    };
+    return out;
+  });
   /** coppie [chiave, blob] in un'unica transazione */
   const putBlobs = (pairs) => run('blobs', 'readwrite', (t) => { const o = t.objectStore('blobs'); pairs.forEach(([k, b]) => o.put(b, k)); });
 
-  return { open, run, get, all, keys, put, del, clear, putMany, delMany, putBlobs };
+  return { open, run, get, all, keys, put, del, clear, putMany, delMany, putBlobs, blobSizes };
 })();
 
 /* ---------- 03-zip.js ---------- */
@@ -858,6 +892,7 @@ const OcrParse = (() => {
   /* ======================= IMPORTI ======================= */
   function cleanForAmounts(u) {
     return u
+      .replace(TXT_DATE_RE, blank)
       .replace(/\b\d{4}[\/.\-]\d{1,2}[\/.\-]\d{1,2}\b/g, blank)
       .replace(/\b\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b/g, blank)
       .replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, blank)
@@ -1064,20 +1099,36 @@ const OcrParse = (() => {
   }
 
   /* ======================= DATA ======================= */
-  const MONTHS = {
-    GEN: 1, GENN: 1, GENNAIO: 1, JAN: 1, JANUARY: 1, JANV: 1, JANVIER: 1, JANUAR: 1, ENE: 1, ENERO: 1,
-    FEB: 2, FEBB: 2, FEBBRAIO: 2, FEBRUARY: 2, FEV: 2, FEVR: 2, FEVRIER: 2, FEBRUAR: 2, FEBRERO: 2,
-    MAR: 3, MARZO: 3, MARCH: 3, MARS: 3, MARZ: 3, MAERZ: 3,
-    APR: 4, APRILE: 4, APRIL: 4, AVR: 4, AVRIL: 4, ABR: 4, ABRIL: 4,
-    MAG: 5, MAGGIO: 5, MAY: 5, MAI: 5, MAYO: 5,
-    GIU: 6, GIUGNO: 6, JUN: 6, JUNE: 6, JUIN: 6, JUNI: 6, JUNIO: 6,
-    LUG: 7, LUGLIO: 7, JUL: 7, JULY: 7, JUIL: 7, JUILLET: 7, JULI: 7, JULIO: 7,
-    AGO: 8, AGOSTO: 8, AUG: 8, AUGUST: 8, AOUT: 8,
-    SET: 9, SETT: 9, SETTEMBRE: 9, SEP: 9, SEPT: 9, SEPTEMBER: 9, SEPTEMBRE: 9, SEPTIEMBRE: 9,
-    OTT: 10, OTTOBRE: 10, OCT: 10, OCTOBER: 10, OCTOBRE: 10, OKT: 10, OKTOBER: 10, OCTUBRE: 10,
-    NOV: 11, NOVEMBRE: 11, NOVEMBER: 11, NOVIEMBRE: 11,
-    DIC: 12, DICEMBRE: 12, DEC: 12, DECEMBER: 12, DECEMBRE: 12, DEZ: 12, DEZEMBER: 12, DICIEMBRE: 12,
+  /* Mesi in lettere: italiano, inglese, francese, tedesco, spagnolo, portoghese,
+   * olandese, turco — nomi completi e abbreviazioni (senza accenti, maiuscolo) */
+  const MONTH_NAMES = {
+    1: 'GEN GENN GENNAIO JAN JANUARY JANV JANVIER JANUAR JANNER JAENNER ENE ENERO JANEIRO JANUARI OCAK',
+    2: 'FEB FEBB FEBBRAIO FEBRUARY FEV FEVR FEVRIER FEBRUAR FEBRERO FEVEREIRO FEBRUARI SUBAT',
+    3: 'MAR MARZO MARCH MARS MARZ MAERZ MARCO MRT MAART MART',
+    4: 'APR APRILE APRIL AVR AVRIL ABR ABRIL NISAN',
+    5: 'MAG MAGGIO MAY MAI MAYO MAIO MEI MAYIS',
+    6: 'GIU GIUGNO JUN JUNE JUIN JUNI JUNIO JUNHO HAZIRAN',
+    7: 'LUG LUGLIO JUL JULY JUIL JUILLET JULI JULIO JULHO TEMMUZ',
+    8: 'AGO AGOSTO AUG AUGUST AOU AOUT AUGUSTUS AGUSTOS',
+    9: 'SET SETT SETTEMBRE SEP SEPT SEPTEMBER SEPTEMBRE SEPTIEMBRE SETIEMBRE SETEMBRO EYLUL',
+    10: 'OTT OTTOBRE OCT OCTOBER OCTOBRE OKT OKTOBER OCTUBRE OUT OUTUBRO EKIM',
+    11: 'NOV NOVEMBRE NOVEMBER NOVIEMBRE NOVEMBRO KASIM',
+    12: 'DIC DICEMBRE DEC DECEMBER DECEMBRE DEZ DEZEMBER DICIEMBRE DEZEMBRO ARALIK',
   };
+  const MONTHS = {};
+  Object.entries(MONTH_NAMES).forEach(([n, list]) => list.split(' ').forEach((k) => { MONTHS[k] = Number(n); }));
+  const MONTH_ALT = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join('|');
+  // date con mese in lettere (per non scambiarle per importi)
+  const TXT_DATE_RE = new RegExp(`\\b\\d{1,2}(?:ST|ND|RD|TH|\\.)?[\\s\\-.\\/]*(?:(?:DE|DEL|OF)\\s+)?(?:${MONTH_ALT})\\.?(?:[\\s\\-.,\\/']*(?:(?:DE|DEL)\\s+)?(?:20\\d{2}|\\d{2})(?![:\\d]))?|\\b(?:${MONTH_ALT})\\.?[\\s\\-]+\\d{1,2}(?:ST|ND|RD|TH)?,?[\\s\\-]+20\\d{2}\\b`, 'g');
+
+  /** corregge errori tipici dell'OCR nei nomi dei mesi (0CT -> OCT, N0V -> NOV, 5EP -> SEP) */
+  function fixMonthTokens(u) {
+    return u.replace(/\b[A-Z0-9]{3,10}\b/g, (tok) => {
+      if (MONTHS[tok] || /^\d+$/.test(tok) || !/[A-Z]{2}/.test(tok)) return tok;
+      const t = tok.replace(/0/g, 'O').replace(/1/g, 'I').replace(/5/g, 'S').replace(/8/g, 'B');
+      return MONTHS[t] ? t : tok;
+    }).replace(/(\d)(0CT|N0V|0TT|0KT|0UT)(?=[\s\-.\/']*\d)/g, (m, d, mon) => d + mon.replace(/0/g, 'O'));
+  }
   function mkDate(y, m, d) {
     if (y < 100) y += 2000;
     if (y < 2000 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return null;
@@ -1085,54 +1136,64 @@ const OcrParse = (() => {
     if (dt.getUTCMonth() !== m - 1) return null;
     return `${y}-${pad(m)}-${pad(d)}`;
   }
-  function findDates(U, order) {
+  /** giorno + mese senza anno: anno della foto (o il precedente se la data sarebbe nel futuro) */
+  function inferYear(m, d, refDate) {
+    const ry = refDate ? Number(refDate.slice(0, 4)) : new Date().getFullYear();
+    let iso = mkDate(ry, m, d);
+    if (iso && refDate && diffDays(refDate, iso) > 2) iso = mkDate(ry - 1, m, d);
+    return iso;
+  }
+  function findDates(U, order, refDate, rawLines = []) {
     const cands = [];
-    U.forEach((u, li) => {
-      const ctx = (/\b(DATA|DATE|DATUM|FECHA|DEL|EMESS[OA]|ISSUED|INVOICE\s+DATE|BILL\s+DATE)\b/.test(u) ? 3 : 0)
+    const MON = '([A-Z]{3,10})';
+    U.forEach((u0, li) => {
+      const u = fixMonthTokens(u0);
+      const kw = /\b(DATA|DATE|DATUM|FECHA|DEL|EMESS[OA]|ISSUED|INVOICE\s+DATE|BILL\s+DATE|LE)\b/.test(u);
+      const ctx = (kw ? 3 : 0)
         + (/\b\d{1,2}:\d{2}\b/.test(u) ? 1 : 0)
         - (/\b(SCAD|EXP|EXPIRY|EXPIRES|VALID|VALIDO|VALIDITA|SCADENZA|BIRTH|NASCITA|DOB|ARRIV\w*|CHECK[\s-]?IN|DAL|FROM)\b/.test(u) ? 2 : 0);
+      const push = (date, extra = 0, alt = null, ambiguous = false) => { if (date) cands.push({ date, alt, ctx: ctx + extra, li, ambiguous }); };
       let m;
+      // 2026-10-06 / 2026.10.06 / 2026/10/06
       const reYMD = /\b(20\d{2})[\/.\-](\d{1,2})[\/.\-](\d{1,2})\b/g;
-      while ((m = reYMD.exec(u))) {
-        const d = mkDate(+m[1], +m[2], +m[3]);
-        if (d) cands.push({ date: d, alt: null, ctx, li });
+      while ((m = reYMD.exec(u))) push(mkDate(+m[1], +m[2], +m[3]));
+      // 06/10/2026, 06-10-26, 06.10.2026 e anche 06 10 2026
+      const numeric = (re, extra) => {
+        while ((m = re.exec(u))) {
+          const a = +m[1]; const b = +m[2]; const y = +m[3];
+          const dmy = mkDate(y, b, a);
+          const mdy = mkDate(y, a, b);
+          if (!dmy && !mdy) continue;
+          if (dmy && mdy && dmy !== mdy) push(order === 'MDY' ? mdy : dmy, extra, order === 'MDY' ? dmy : mdy, true);
+          else push(dmy || mdy, extra);
+        }
+      };
+      numeric(/\b(\d{1,2})[\/.\-](\d{1,2})[\/.\-](20\d{2}|\d{2})\b(?![:.]\d)/g, 0);
+      numeric(/\b(\d{1,2}) (\d{1,2}) (20\d{2})\b/g, -1);
+      // 6 ottobre 2026, 06-OCT-26, 6. Okt. 2026, 6 de octubre de 2026, 6th of October 2026, 06OTT2026
+      const reTxt = new RegExp(`\\b(\\d{1,2})(?:ST|ND|RD|TH|°|º)?[\\s\\-.\\/]*(?:(?:DE|DEL|OF)\\s+)?${MON}\\.?[\\s\\-.,\\/']*(?:(?:DE|DEL)\\s+)?(20\\d{2}|\\d{2})\\b(?![:.]\\d)`, 'g');
+      while ((m = reTxt.exec(u))) { const mo = MONTHS[m[2]]; if (mo) push(mkDate(+m[3], mo, +m[1]), 1); }
+      // October 6, 2026 / OCT 06 2026 / Oct-06-2026
+      const reTxtUS = new RegExp(`\\b${MON}\\.?[\\s\\-]+(\\d{1,2})(?:ST|ND|RD|TH)?,?[\\s\\-]+(20\\d{2})\\b`, 'g');
+      while ((m = reTxtUS.exec(u))) { const mo = MONTHS[m[1]]; if (mo) push(mkDate(+m[3], mo, +m[2]), 1); }
+      // 2026-OCT-06 / 2026 ottobre 6
+      const reTxtYMD = new RegExp(`\\b(20\\d{2})[\\s\\-.\\/]+${MON}\\.?[\\s\\-.\\/]+(\\d{1,2})\\b`, 'g');
+      while ((m = reTxtYMD.exec(u))) { const mo = MONTHS[m[2]]; if (mo) push(mkDate(+m[1], mo, +m[3]), 1); }
+      // senza anno: "6 OTT 13:42", "06-OCT"
+      const reNoYear = new RegExp(`\\b(\\d{1,2})(?:ST|ND|RD|TH|°|º)?[\\s\\-.\\/]*(?:(?:DE|DEL|OF)\\s+)?${MON}\\b\\.?(?![\\s\\-.,\\/']*(?:(?:DE|DEL)\\s+)?\\d{2,4}\\b(?!\\s*[:.]\\s*\\d{2}))`, 'g');
+      while ((m = reNoYear.exec(u))) { const mo = MONTHS[m[2]]; if (mo) push(inferYear(mo, +m[1], refDate), -1); }
+      // compatto 20261006 (solo su righe "DATA/DATE")
+      if (kw) {
+        const reCompact = /\b(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\b/g;
+        while ((m = reCompact.exec(u))) push(mkDate(+m[1], +m[2], +m[3]), -1);
       }
-      const reNum = /\b(\d{1,2})[\/.\-](\d{1,2})[\/.\-](20\d{2}|\d{2})\b/g;
-      while ((m = reNum.exec(u))) {
-        const a = +m[1];
-        const b = +m[2];
-        const y = +m[3];
-        const dmy = mkDate(y, b, a);
-        const mdy = mkDate(y, a, b);
-        if (!dmy && !mdy) continue;
-        if (dmy && mdy && dmy !== mdy) {
-          const first = order === 'MDY' ? mdy : dmy;
-          const second = order === 'MDY' ? dmy : mdy;
-          cands.push({ date: first, alt: second, ctx, li, ambiguous: true });
-        } else cands.push({ date: dmy || mdy, alt: null, ctx, li });
-      }
-      const reTxt = /\b(\d{1,2})(?:ST|ND|RD|TH|°|º)?[\s\-.\/]*([A-Z]{3,10})\.?[\s\-.,\/']*(20\d{2}|\d{2})\b/g;
-      while ((m = reTxt.exec(u))) {
-        const mo = MONTHS[m[2]];
-        if (!mo) continue;
-        const d = mkDate(+m[3], mo, +m[1]);
-        if (d) cands.push({ date: d, alt: null, ctx: ctx + 1, li });
-      }
-      const reTxtUS = /\b([A-Z]{3,10})\.?\s+(\d{1,2})(?:ST|ND|RD|TH)?,?\s+(20\d{2})\b/g;
-      while ((m = reTxtUS.exec(u))) {
-        const mo = MONTHS[m[1]];
-        if (!mo) continue;
-        const d = mkDate(+m[3], mo, +m[2]);
-        if (d) cands.push({ date: d, alt: null, ctx: ctx + 1, li });
-      }
+      // cinese / giapponese / coreano: 2026年10月6日
+      const raw = rawLines[li] || '';
+      const reCJK = /(20\d{2})\s*[年년]?\s*[\/.\-]?\s*(\d{1,2})\s*[月월]\s*(\d{1,2})/g;
+      while ((m = reCJK.exec(raw))) push(mkDate(+m[1], +m[2], +m[3]), 1);
     });
     return cands;
   }
-  /**
-   * trusted = il paese è stato riconosciuto dal testo (formato data affidabile, tranne il Canada)
-   * Regole per le date ambigue (es. 03/04): scarta l'interpretazione impossibile (futura o troppo
-   * vecchia); se entrambe plausibili preferisci quella a ±3 giorni dalla data della foto.
-   */
   function chooseDate(cands, refDate, trusted) {
     if (!cands.length) return null;
     const plaus = (d) => { if (!refDate) return true; const x = diffDays(refDate, d); return x <= 2 && x >= -400; };
@@ -1245,7 +1306,7 @@ const OcrParse = (() => {
     if (!currency) currency = detectedCountry ? COUNTRIES[detectedCountry].cur : (ctx.currency || (COUNTRIES[country] || {}).cur || 'EUR');
 
     const amt = findAmount(U, ZERO_DEC.has(currency));
-    const d = chooseDate(findDates(U, order), ctx.refDate, !!detectedCountry && detectedCountry !== 'CA');
+    const d = chooseDate(findDates(U, order, ctx.refDate, lines), ctx.refDate, !!detectedCountry && detectedCountry !== 'CA');
     const cat = detectCategory(all);
     return {
       date: d ? d.date : null,
@@ -1265,11 +1326,12 @@ const OcrParse = (() => {
 
   /** Ricalcola solo la data con un nuovo paese (es. dopo lo spostamento in una trasferta). */
   function reparseDate(text, ctx = {}) {
-    const U = prepLines(text).map(up);
+    const lines = prepLines(text);
+    const U = lines.map(up);
     const detected = detectCountry(U.join('\n'));
     const country = detected || ctx.country || 'IT';
     const order = (COUNTRIES[country] && COUNTRIES[country].order) || 'DMY';
-    const d = chooseDate(findDates(U, order), ctx.refDate, !!detected && detected !== 'CA');
+    const d = chooseDate(findDates(U, order, ctx.refDate, lines), ctx.refDate, !!detected && detected !== 'CA');
     return d ? { date: d.date, dateAmbiguous: d.ambiguous, dateAlt: d.alt } : null;
   }
 
@@ -1290,13 +1352,27 @@ const OcrParse = (() => {
  *   lettura data EXIF
  * ===================================================================== */
 const Img = (() => {
+  /* Risoluzione adattiva: uno scontrino (stretto e lungo) non ha bisogno di più di
+   * ~720 px di larghezza (circa 230 DPI su carta da 80 mm): testo nitido, file leggero.
+   * Fatture e documenti larghi: lato lungo 1600 px. */
   const PRESETS = {
-    standard: { maxPixels: 2.0e6, maxSide: 2400, q: 0.72 },
-    alta: { maxPixels: 3.2e6, maxSide: 3000, q: 0.8 },
+    standard: { receiptW: 720, docSide: 1600, maxSide: 4200, qDoc: 0.62, qColor: 0.7 },
+    alta: { receiptW: 1000, docSide: 2200, maxSide: 5200, qDoc: 0.72, qColor: 0.8 },
   };
+  /* Livelli di contrasto (0 = foto originale ... 5 = bianco e nero) */
+  const LEVELS = [
+    { id: 0, label: 'Originale', mode: 'none' },
+    { id: 1, label: 'Colore', mode: 'color' },
+    { id: 2, label: 'Leggero', mode: 'doc', hi: 0.97, gamma: 1.0, sharpen: 0.35 },
+    { id: 3, label: 'Medio', mode: 'doc', hi: 0.92, gamma: 1.3, sharpen: 0.6 },
+    { id: 4, label: 'Forte', mode: 'doc', hi: 0.86, gamma: 1.8, sharpen: 0.9 },
+    { id: 5, label: 'B/N', long: 'Bianco e nero', mode: 'bw', hi: 0.9, sharpen: 0.6 },
+  ];
+  const levelOf = (n) => LEVELS[Math.max(0, Math.min(5, Number.isFinite(+n) ? +n : 3))];
   const BASE_SIDE = 2600; // risoluzione di lavoro
-  const ORIG_SIDE = 2000; // originale conservato per il ritaglio manuale
-  const THUMB_SIDE = 360;
+  const ORIG_SIDE = 2400; // originale conservato (a tempo) per modificare bordi e contrasto
+  const ORIG_Q = 0.68;
+  const THUMB_SIDE = 240;
 
   function loadImg(blob) {
     return new Promise((resolve, reject) => {
@@ -1314,6 +1390,7 @@ const Img = (() => {
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(w));
     c.height = Math.max(1, Math.round(h));
+    c.getContext('2d', { willReadFrequently: true }); // elaborazione pixel su CPU (più veloce per le letture)
     return c;
   }
   const dims = (src) => [src.naturalWidth || src.width, src.naturalHeight || src.height];
@@ -1327,15 +1404,37 @@ const Img = (() => {
     ctx.drawImage(src, 0, 0, c.width, c.height);
     return c;
   }
-  function fitArea(src, preset) {
-    const [W, H] = dims(src);
-    const s = Math.min(1, Math.sqrt(preset.maxPixels / (W * H)), preset.maxSide / Math.max(W, H));
-    if (s >= 0.999 && src instanceof HTMLCanvasElement) return src;
-    const c = mk(W * s, H * s);
-    const ctx = c.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(src, 0, 0, c.width, c.height);
-    return c;
+  /** ridimensiona con dimezzamenti successivi (testo più pulito, anche su Safari) */
+  function resizeTo(src, w, h) {
+    let cur = src;
+    let [cw, ch] = dims(src);
+    w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
+    while (cw / 2 >= w * 1.05 && ch / 2 >= h * 1.05) {
+      const n = mk(cw / 2, ch / 2);
+      const x = n.getContext('2d');
+      x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+      x.drawImage(cur, 0, 0, n.width, n.height);
+      cur = n; cw = n.width; ch = n.height;
+    }
+    const out = mk(w, h);
+    const x = out.getContext('2d');
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, 0, 0, w, h);
+    return out;
+  }
+  /** dimensioni finali in base alla forma (scontrino stretto o documento) */
+  function targetSize(W0, H0, preset, isReceiptCrop) {
+    const a = H0 / W0;
+    let tw; let th;
+    if (isReceiptCrop && a >= 1.3) {
+      tw = preset.receiptW; th = tw * a;
+      if (th > preset.maxSide) { th = preset.maxSide; tw = th / a; }
+    } else {
+      const k = preset.docSide / Math.max(W0, H0);
+      tw = W0 * k; th = H0 * k;
+    }
+    const s = Math.min(1, tw / W0); // mai ingrandire
+    return [Math.max(8, Math.round(W0 * s)), Math.max(8, Math.round(H0 * s))];
   }
   function toBlob(c, q = 0.8) {
     return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Compressione immagine non riuscita'))), 'image/jpeg', q));
@@ -1492,14 +1591,24 @@ const Img = (() => {
     }
     return [...solve(A, b), 1];
   }
-  function warp(src, quad, preset) {
+  function quadSize(quad) {
     const [tl, tr, br, bl] = quad;
     const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-    let W = (dist(tl, tr) + dist(bl, br)) / 2;
-    let H = (dist(tl, bl) + dist(tr, br)) / 2;
-    const s = Math.min(1, Math.sqrt(preset.maxPixels / (W * H)), preset.maxSide / Math.max(W, H));
-    W = Math.max(8, Math.round(W * s));
-    H = Math.max(8, Math.round(H * s));
+    return [(dist(tl, tr) + dist(bl, br)) / 2, (dist(tl, bl) + dist(tr, br)) / 2];
+  }
+  /** raddrizza il quadrilatero; se si riduce molto, passa da una dimensione intermedia (antialias) */
+  function warpTo(src, quad, W, H) {
+    const [W0] = quadSize(quad);
+    if (W0 / W > 1.6) {
+      const iw = Math.round(Math.min(W0, W * 2));
+      const ih = Math.round((iw * H) / W);
+      return resizeTo(warpRaw(src, quad, iw, ih), W, H);
+    }
+    return warpRaw(src, quad, W, H);
+  }
+  function warpRaw(src, quad, W, H) {
+    W = Math.max(8, Math.round(W));
+    H = Math.max(8, Math.round(H));
     const Hm = homography(quad, [[0, 0], [W, 0], [W, H], [0, H]]);
     const sw = src.width; const sh = src.height;
     const sd = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sw, sh).data;
@@ -1568,14 +1677,34 @@ const Img = (() => {
     }
     return out;
   }
-  /** "Documento": uniforma l'illuminazione (ombre), carta bianca, testo scuro */
-  function docFilter(c) {
+  /** sfocatura 3x3 (per la maschera di contrasto) */
+  function blur3(a, w, h) {
+    const tmp = new Float32Array(a.length); const out = new Float32Array(a.length);
+    for (let y = 0; y < h; y++) {
+      const r = y * w;
+      for (let x = 0; x < w; x++) {
+        const l = x > 0 ? a[r + x - 1] : a[r + x]; const rr = x < w - 1 ? a[r + x + 1] : a[r + x];
+        tmp[r + x] = (l + a[r + x] + rr) / 3;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const up = y > 0 ? (y - 1) * w : y * w; const dn = y < h - 1 ? (y + 1) * w : y * w; const r = y * w;
+      for (let x = 0; x < w; x++) out[r + x] = (tmp[up + x] + tmp[r + x] + tmp[dn + x]) / 3;
+    }
+    return out;
+  }
+  /**
+   * "Documento" (livelli 2-4) e "Bianco e nero" (5):
+   * uniforma l'illuminazione (ombre), carta bianca, testo scuro e nitido.
+   */
+  function docFilter(c, p) {
     const ctx = c.getContext('2d', { willReadFrequently: true });
     const w = c.width; const h = c.height; const N = w * h;
     const id = ctx.getImageData(0, 0, w, h);
     const d = id.data;
     const g = new Float32Array(N);
     for (let i = 0, j = 0; i < N; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+    // stima dello sfondo (carta) a bassa risoluzione
     const f = Math.max(1, Math.round(Math.max(w, h) / 220));
     const sw = Math.ceil(w / f); const sh = Math.ceil(h / f);
     const small = new Float32Array(sw * sh);
@@ -1587,8 +1716,7 @@ const Img = (() => {
       }
     }
     const bg = boxBlur(maxFilter(small, sw, sh, 3), sw, sh, 5);
-    const norm = new Float32Array(N);
-    const hist = new Uint32Array(512);
+    let norm = new Float32Array(N);
     for (let y = 0; y < h; y++) {
       let fy = y / f - 0.5; if (fy < 0) fy = 0; if (fy > sh - 1) fy = sh - 1;
       const y0 = fy | 0; const y1 = Math.min(sh - 1, y0 + 1); const ty = fy - y0;
@@ -1597,47 +1725,68 @@ const Img = (() => {
         const x0 = fx | 0; const x1 = Math.min(sw - 1, x0 + 1); const tx = fx - x0;
         const b = (bg[y0 * sw + x0] * (1 - tx) + bg[y0 * sw + x1] * tx) * (1 - ty)
           + (bg[y1 * sw + x0] * (1 - tx) + bg[y1 * sw + x1] * tx) * ty;
-        const v = g[y * w + x] / Math.max(b, 24);
-        norm[y * w + x] = v;
-        hist[Math.min(511, Math.round(v * 256))]++;
+        norm[y * w + x] = g[y * w + x] / Math.max(b, 24);
       }
     }
+    // nitidezza (maschera di contrasto)
+    if (p.sharpen) {
+      const bl = blur3(norm, w, h);
+      for (let i = 0; i < N; i++) norm[i] += p.sharpen * (norm[i] - bl[i]);
+    }
+    const hist = new Uint32Array(512);
+    for (let i = 0; i < N; i++) { const v = norm[i]; hist[v <= 0 ? 0 : v >= 2 ? 511 : Math.round(v * 255.5)]++; }
     let acc = 0; let lo = 0;
-    const loTarget = N * 0.005;
-    for (let i = 0; i < 512; i++) { acc += hist[i]; if (acc >= loTarget) { lo = i / 256; break; } }
+    for (let i = 0; i < 512; i++) { acc += hist[i]; if (acc >= N * 0.005) { lo = i / 255.5; break; } }
     lo = Math.min(lo, 0.55);
-    const hi = 0.9;
+    const hi = p.hi || 0.92;
     const span = Math.max(0.05, hi - lo);
+    const gamma = p.gamma || 1;
+    const bw = p.mode === 'bw';
     for (let i = 0, j = 0; i < N; i++, j += 4) {
       let v = (norm[i] - lo) / span;
       v = v < 0 ? 0 : v > 1 ? 1 : v;
-      const px = 255 * Math.pow(v, 1.3);
+      if (bw) v = 1 / (1 + Math.exp(-(v - 0.62) * 16));
+      else if (gamma !== 1) v = Math.pow(v, gamma);
+      const px = v >= 0.985 ? 255 : 255 * v; // fondo perfettamente bianco: file più leggero
       d[j] = d[j + 1] = d[j + 2] = px;
     }
+    norm = null;
     ctx.putImageData(id, 0, 0);
     return c;
   }
-  /** "Colore": leggero auto-contrasto per canale */
+  /** elimina le eventuali fasce scure ai bordi (sfondo rimasto dopo il ritaglio) */
+  function trimDark(c) {
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const w = c.width; const h = c.height;
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const rowMean = (y) => { let s = 0; for (let x = 0; x < w; x += 2) s += d[(y * w + x) * 4]; return s / Math.ceil(w / 2); };
+    const colMean = (x) => { let s = 0; for (let y = 0; y < h; y += 2) s += d[(y * w + x) * 4]; return s / Math.ceil(h / 2); };
+    const maxY = Math.round(h * 0.06); const maxX = Math.round(w * 0.08);
+    let t = 0; while (t < maxY && rowMean(t) < 150) t++;
+    let b = 0; while (b < maxY && rowMean(h - 1 - b) < 150) b++;
+    let l = 0; while (l < maxX && colMean(l) < 150) l++;
+    let r = 0; while (r < maxX && colMean(w - 1 - r) < 150) r++;
+    if (!(t || b || l || r)) return c;
+    const out = mk(w - l - r, h - t - b);
+    out.getContext('2d').drawImage(c, l, t, out.width, out.height, 0, 0, out.width, out.height);
+    return out;
+  }
+  /** "Colore": auto-contrasto sulla luminosità (stessa curva per i 3 canali: niente dominanti) */
   function colorFilter(c) {
     const ctx = c.getContext('2d', { willReadFrequently: true });
     const id = ctx.getImageData(0, 0, c.width, c.height);
     const d = id.data;
     const N = c.width * c.height;
-    const lo = [0, 0, 0]; const hi = [255, 255, 255];
-    for (let ch = 0; ch < 3; ch++) {
-      const hist = new Uint32Array(256);
-      for (let i = ch; i < d.length; i += 4) hist[d[i]]++;
-      let acc = 0;
-      for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > N * 0.005) { lo[ch] = v; break; } }
-      acc = 0;
-      for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > N * 0.01) { hi[ch] = v; break; } }
-    }
-    for (let i = 0; i < d.length; i += 4) {
-      for (let ch = 0; ch < 3; ch++) {
-        const span = Math.max(32, hi[ch] - lo[ch]);
-        d[i + ch] = Math.max(0, Math.min(255, ((d[i + ch] - lo[ch]) * 255) / span));
-      }
-    }
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < d.length; i += 4) hist[(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) | 0]++;
+    let lo = 0; let hi = 255; let acc = 0;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > N * 0.005) { lo = v; break; } }
+    acc = 0;
+    for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > N * 0.02) { hi = v; break; } }
+    const span = Math.max(40, hi - lo);
+    const lut = new Uint8ClampedArray(256);
+    for (let v = 0; v < 256; v++) { const x = Math.min(1, Math.max(0, (v - lo) / span)); lut[v] = 255 * Math.pow(x, 0.92); }
+    for (let i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
     ctx.putImageData(id, 0, 0);
     return c;
   }
@@ -1689,45 +1838,79 @@ const Img = (() => {
   }
 
   /* ---------------- pipeline ---------------- */
+  /**
+   * base: canvas (già ruotato) · quad: 4 angoli in pixel o null
+   * opts: { level 0-5, quality 'standard'|'alta' }
+   */
   function render(base, quad, opts) {
     const preset = PRESETS[opts.quality] || PRESETS.standard;
-    let c = quad ? warp(base, quad, preset) : fitArea(base, preset);
-    if (c === base) { const copy = mk(base.width, base.height); copy.getContext('2d').drawImage(base, 0, 0); c = copy; }
-    if (opts.filter === 'doc') docFilter(c);
-    else if (opts.filter === 'color') colorFilter(c);
-    return { canvas: c, q: preset.q };
+    const lv = levelOf(opts.level);
+    const [W0, H0] = quad ? quadSize(quad) : [base.width, base.height];
+    const [tw, th] = targetSize(W0, H0, preset, !!quad);
+    let c = quad ? warpTo(base, quad, tw, th) : resizeTo(base, tw, th);
+    if (lv.mode === 'doc' || lv.mode === 'bw') docFilter(c, lv);
+    else if (lv.mode === 'color') colorFilter(c);
+    if (quad && lv.mode !== 'none') c = trimDark(c);
+    return { canvas: c, q: lv.mode === 'doc' || lv.mode === 'bw' ? preset.qDoc : preset.qColor };
   }
   async function finish(c, q) {
     const blob = await toBlob(c, q);
-    const thumb = await toBlob(scaled(c, THUMB_SIDE), 0.7);
+    const thumb = await toBlob(scaled(c, THUMB_SIDE), 0.62);
     return { blob, thumb, w: c.width, h: c.height };
   }
   const normQuad = (quad, W, H) => quad.map(([x, y]) => [x / W, y / H]);
 
   /**
    * Elabora una foto appena scattata.
-   * opts: {autoCrop, filter:'doc'|'color'|'none', quality:'standard'|'alta', keepOriginal}
+   * opts: {autoCrop, level, quality, keepOriginalDays}
    */
   async function processFile(file, opts) {
     const [img, exif] = await Promise.all([loadImg(file), exifDate(file)]);
     const base = scaled(img, BASE_SIDE);
     let orig = null;
-    if (opts.keepOriginal) orig = await toBlob(scaled(base, ORIG_SIDE), 0.8);
+    if (opts.keepOriginalDays !== 0) orig = await toBlob(scaled(base, ORIG_SIDE), ORIG_Q);
     let quad = null;
     if (opts.autoCrop) { try { quad = detectQuad(base); } catch (e) { quad = null; } }
-    const { canvas, q } = render(base, quad, opts);
+    const level = levelOf(opts.level).id;
+    const { canvas, q } = render(base, quad, { ...opts, level });
     const out = await finish(canvas, q);
-    return { ...out, orig, exifDate: exif, crop: { rotation: 0, quad: quad ? normQuad(quad, base.width, base.height) : null } };
+    return { ...out, orig, exifDate: exif, crop: { rotation: 0, quad: quad ? normQuad(quad, base.width, base.height) : null, level } };
   }
 
-  /** Ricalcola da originale con rotazione (quarti di giro) e quadrilatero normalizzato */
+  /** Ricalcola da una sorgente (originale) con rotazione, quadrilatero normalizzato e livello */
   async function reprocess(srcBlob, crop, opts) {
     const img = await loadImg(srcBlob);
     let base = scaled(img, BASE_SIDE);
     base = rotate(base, crop.rotation || 0);
     const quad = crop.quad ? crop.quad.map(([x, y]) => [x * base.width, y * base.height]) : null;
-    const { canvas, q } = render(base, quad, opts);
+    const lvl = crop.level != null ? crop.level : opts.level;
+    const { canvas, q } = render(base, quad, { ...opts, level: lvl });
     return finish(canvas, q);
+  }
+
+  /** Anteprima veloce (editor): parte da un canvas già ridotto */
+  async function preview(baseSmall, crop, opts, maxW = 560) {
+    const base = rotate(baseSmall, crop.rotation || 0);
+    const quad = crop.quad ? crop.quad.map(([x, y]) => [x * base.width, y * base.height]) : null;
+    const pv = { receiptW: maxW, docSide: Math.round(maxW * 1.6), maxSide: maxW * 7, qDoc: 0.8, qColor: 0.8 };
+    const lv = levelOf(crop.level);
+    const [W0, H0] = quad ? quadSize(quad) : [base.width, base.height];
+    const [tw, th] = targetSize(W0, H0, pv, !!quad);
+    let c = quad ? warpTo(base, quad, tw, th) : resizeTo(base, tw, th);
+    if (lv.mode === 'doc' || lv.mode === 'bw') docFilter(c, lv);
+    else if (lv.mode === 'color') colorFilter(c);
+    if (quad && lv.mode !== 'none') c = trimDark(c);
+    return toBlob(c, 0.82);
+  }
+
+  /** Riduce una foto già elaborata (per alleggerire l'archivio esistente) */
+  async function shrinkProcessed(blob, opts, isDoc = true) {
+    const img = await loadImg(blob);
+    const [W, H] = dims(img);
+    const preset = PRESETS[opts.quality] || PRESETS.standard;
+    const [tw, th] = targetSize(W, H, preset, true);
+    const c = tw < W ? resizeTo(img, tw, th) : (() => { const x = mk(W, H); x.getContext('2d').drawImage(img, 0, 0); return x; })();
+    return finish(c, isDoc ? preset.qDoc : preset.qColor);
   }
 
   /** Rilevamento automatico su un'immagine (per il pulsante "Auto" del ritaglio) */
@@ -1746,14 +1929,14 @@ const Img = (() => {
   }
   async function makeThumb(blob) {
     const img = await loadImg(blob);
-    return toBlob(scaled(img, THUMB_SIDE), 0.7);
+    return toBlob(scaled(img, THUMB_SIDE), 0.62);
   }
   async function size(blob) {
     const img = await loadImg(blob);
     return dims(img);
   }
 
-  return { processFile, reprocess, autoQuad, recompress, makeThumb, size, loadImg, rotate, scaled, exifDate };
+  return { processFile, reprocess, preview, shrinkProcessed, autoQuad, recompress, makeThumb, size, loadImg, rotate, scaled, exifDate, LEVELS, levelOf };
 })();
 
 /* ---------- 06-pdf.js ---------- */
@@ -2636,7 +2819,7 @@ const Store = (() => {
   const DEFAULTS = {
     profile: { name: '', title: '', order: '', vat: '', cf: '', address: '', email: '', pec: '' },
     defaults: { country: 'IT', currency: 'EUR' },
-    image: { autoCrop: true, filter: 'doc', quality: 'standard', keepOriginal: true },
+    image: { autoCrop: true, level: 3, quality: 'standard', keepOriginalDays: 7 },
     ocr: { engine: 'auto' },
     pdf: { layout: 'auto', imageQuality: 'high', amounts: false, catMerchant: true, convert: false, rates: {} },
     drive: { enabled: false, clientId: '', authMode: 'auto', email: '' },
@@ -2667,7 +2850,13 @@ const Store = (() => {
     const [rs, ts, st] = await Promise.all([DB.all('receipts'), DB.all('trips'), DB.get('meta', 'settings')]);
     rs.forEach((r) => S.receipts.set(r.id, r));
     ts.forEach((t) => S.trips.set(t.id, t));
+    // impostazioni salvate da versioni precedenti (nessun dato viene perso)
+    const old = (st && st.image) || {};
     S.settings = deepMerge(JSON.parse(JSON.stringify(DEFAULTS)), st || {});
+    const img = S.settings.image;
+    if (old.level === undefined && old.filter !== undefined) img.level = old.filter === 'color' ? 1 : old.filter === 'none' ? 0 : 3;
+    if (old.keepOriginalDays === undefined && old.keepOriginal === false) img.keepOriginalDays = 0;
+    delete img.filter; delete img.keepOriginal;
   }
   const settings = () => S.settings;
   async function setSetting(path, value) {
@@ -2803,14 +2992,15 @@ const Store = (() => {
     queueSync(r);
     return r;
   }
-  async function replacePhotoImage(rid, pid, proc, crop) {
+  async function replacePhotoImage(rid, pid, proc, crop, { reOcr = true, silent = false } = {}) {
     const r = receipt(rid);
     const p = r && r.photos.find((x) => x.id === pid);
     if (!p) return;
     await DB.putBlobs([[p.id, proc.blob], [p.id + ':t', proc.thumb]]);
-    p.w = proc.w; p.h = proc.h; p.ver = (p.ver || 1) + 1; p.crop = crop;
-    await saveR(r);
-    if (r.photos[0].id === pid && !(r.manual.amount && r.manual.date && r.manual.merchant)) {
+    p.w = proc.w; p.h = proc.h; p.ver = (p.ver || 1) + 1;
+    if (crop) p.crop = crop;
+    await saveR(r, { silent });
+    if (reOcr && r.photos[0].id === pid && !(r.manual.amount && r.manual.date && r.manual.merchant)) {
       r.ocr = { status: 'pending' };
       await saveR(r, { silent: true });
       queueOcr(r);
@@ -2847,6 +3037,47 @@ const Store = (() => {
     if (!r) return;
     r.dateConfirmed = true;
     await saveR(r);
+  }
+  /** conferma in blocco le date lette; ritorna i dati per "Annulla" */
+  async function confirmDates(ids) {
+    const undo = [];
+    for (const id of ids) {
+      const r = receipt(id);
+      if (!r) continue;
+      undo.push([r.id, r.date, r.dateSource, !!r.dateConfirmed, !!(r.manual && r.manual.date)]);
+      r.dateConfirmed = true;
+      await saveR(r);
+    }
+    return undo;
+  }
+  /** usa il giorno in cui è stata scattata la foto */
+  async function usePhotoDate(ids) {
+    const undo = [];
+    for (const id of ids) {
+      const r = receipt(id);
+      if (!r) continue;
+      undo.push([r.id, r.date, r.dateSource, !!r.dateConfirmed, !!(r.manual && r.manual.date)]);
+      r.date = refDate(r);
+      r.dateSource = 'manual';
+      r.manual.date = true;
+      r.dateConfirmed = true;
+      await saveR(r);
+      queueSync(r);
+    }
+    queueMeta();
+    return undo;
+  }
+  async function undoDates(undo) {
+    for (const [id, date, dateSource, confirmed, manualDate] of undo) {
+      const r = receipt(id);
+      if (!r) continue;
+      const moved = r.date !== date;
+      r.date = date; r.dateSource = dateSource; r.dateConfirmed = confirmed;
+      r.manual.date = manualDate;
+      if (!manualDate) delete r.manual.date;
+      await saveR(r);
+      if (moved) queueSync(r);
+    }
   }
   async function patchSilent(id, fn) {
     const r = receipt(id);
@@ -3040,6 +3271,70 @@ const Store = (() => {
     }
     return { count: list.length, freed };
   }
+  /** elimina gli originali più vecchi del periodo scelto (servono solo per modificare bordi e contrasto) */
+  async function purgeOriginals({ all = false } = {}) {
+    const days = S.settings.image.keepOriginalDays;
+    if (!all && (days == null || days < 0)) return { count: 0, freed: 0 };
+    const cutoff = all ? Infinity : Date.now() - days * 86400000;
+    let count = 0; let freed = 0;
+    for (const r of receipts()) {
+      if (!all && (r.createdAt || 0) > cutoff) continue;
+      if (!r.photos.some((p) => p.hasOrig)) continue;
+      for (const p of r.photos) {
+        if (!p.hasOrig) continue;
+        const o = await DB.get('blobs', p.id + ':o');
+        if (o) { freed += o.size; count++; }
+        await DB.del('blobs', p.id + ':o');
+        p.hasOrig = false;
+      }
+      await saveR(r, { silent: true });
+    }
+    return { count, freed };
+  }
+  /** alleggerisce le foto già archiviate con la nuova compressione */
+  async function optimizePhotos(onProgress = () => {}) {
+    const opts = S.settings.image;
+    const todo = [];
+    receipts().forEach((r) => r.photos.forEach((p) => todo.push([r.id, p.id])));
+    let before = 0; let after = 0; let changed = 0; let i = 0;
+    for (const [rid, pid] of todo) {
+      onProgress(++i, todo.length);
+      const r = receipt(rid);
+      const p = r && r.photos.find((x) => x.id === pid);
+      if (!p) continue;
+      const main = await DB.get('blobs', p.id);
+      if (!main) continue;
+      const thumbOld = await DB.get('blobs', p.id + ':t');
+      const oldSize = main.size + (thumbOld ? thumbOld.size : 0);
+      let proc;
+      try {
+        const orig = p.hasOrig ? await DB.get('blobs', p.id + ':o') : null;
+        const lvl = p.crop && p.crop.level != null ? p.crop.level : opts.level;
+        if (orig) proc = await Img.reprocess(orig, { rotation: (p.crop && p.crop.rotation) || 0, quad: p.crop ? p.crop.quad : null, level: lvl }, opts);
+        else proc = await Img.shrinkProcessed(main, opts, lvl >= 2);
+      } catch (e) { continue; }
+      const newSize = proc.blob.size + proc.thumb.size;
+      before += oldSize;
+      if (newSize < oldSize * 0.92) {
+        await replacePhotoImage(rid, pid, proc, null, { reOcr: false, silent: true });
+        after += newSize; changed++;
+      } else after += oldSize;
+    }
+    return { changed, total: todo.length, before, after };
+  }
+  /** spazio occupato per tipo (foto, originali, miniature, PDF in attesa) */
+  async function storageStats() {
+    const sizes = await DB.blobSizes();
+    const out = { photos: 0, originals: 0, thumbs: 0, pdf: 0, nPhotos: 0, nOriginals: 0 };
+    sizes.forEach(([k, n]) => {
+      if (k.endsWith(':o')) { out.originals += n; out.nOriginals++; }
+      else if (k.endsWith(':t')) out.thumbs += n;
+      else if (k.startsWith('pdf:')) out.pdf += n;
+      else { out.photos += n; out.nPhotos++; }
+    });
+    return out;
+  }
+
   /** lo scontrino è al sicuro altrove (Drive o backup successivo all'ultima modifica)? */
   function isSafe(r) {
     const synced = r.photos.every((p) => p.driveId && (p.driveVer || 0) === (p.ver || 0));
@@ -3086,7 +3381,8 @@ const Store = (() => {
   return {
     INBOX, load, subscribe, emit, settings, setSetting, driveOn,
     receipts, receipt, trip, trips, tripStats, activeTrip, days, inCtx, countryOf, ctxCurrency, needsCheck, computeFlags,
-    addReceipt, addPhoto, replacePhotoImage, deletePhoto, updateReceipt, confirmDate, patchSilent, patchPhoto,
+    addReceipt, addPhoto, replacePhotoImage, deletePhoto, updateReceipt, confirmDate, confirmDates, usePhotoDate, undoDates, patchSilent, patchPhoto,
+    purgeOriginals, optimizePhotos, storageStats, refDate,
     applyOcr, ocrFailed, requeueOcr, moveReceipts, undoMove, changeDate, deleteReceipts,
     createTrip, updateTrip, setActive, deleteTrip, mergeTrips, patchTripSilent,
     photoBlob, archiveTrip, isSafe, importRecords, exportRecords, queueMeta,
@@ -3591,6 +3887,7 @@ const ICONS = {
   archive: '<rect x="3" y="4.5" width="18" height="4.5" rx="1"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
   flag: '<path d="M5 21V4.5M5 4.5h11l-2 4 2 4H5"/>',
   zoom: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2M11 8.5v5M8.5 11h5"/>',
+  contrast: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" class="fillc"/>',
 };
 function icon(name, cls = '') {
   return `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${(ICONS[name] || '').replace(/class="fillc"/g, 'fill="currentColor" stroke="none"')}</svg>`;
@@ -3998,7 +4295,12 @@ function dayListHtml(ctx, withFilter) {
   let html = '';
   if (ctx === 'all' && !fn) {
     const inbox = Store.tripStats(INBOX);
-    if (inbox.days) html += `<div class="card inbox-card" data-act="openTrip" data-id="${INBOX}">${icon('inbox', 'warn')}<div class="grow"><b>Da organizzare: ${inbox.days} ${inbox.days === 1 ? 'giorno' : 'giorni'}</b><span class="muted small">${inbox.count} scontrini da inserire in una trasferta</span></div>${icon('chev')}</div>`;
+    if (inbox.days) html += `<div class="card inbox-card" data-act="openTrip" data-id="${INBOX}">${icon('inbox', 'warn')}<div class="grow"><b>Da organizzare: ${inbox.days} ${inbox.days === 1 ? 'giorno' : 'giorni'}</b><span class="muted small">${inbox.count} ${inbox.count === 1 ? 'scontrino' : 'scontrini'} da inserire in una trasferta</span></div>${icon('chev')}</div>`;
+    const toCheck = Store.receipts().filter((r) => Store.needsCheck(r));
+    if (toCheck.length) {
+      const nDays = new Set(toCheck.map((r) => r.date)).size;
+      html += `<div class="card inbox-card check-card" data-act="openReview">${icon('calendar', 'warn')}<div class="grow"><b>Date da verificare: ${toCheck.length} ${toCheck.length === 1 ? 'scontrino' : 'scontrini'}</b><span class="muted small">${nDays} ${nDays === 1 ? 'giorno' : 'giorni'} · conferma tutto in un colpo solo</span></div>${icon('chev')}</div>`;
+    }
   }
   if (!days.length) {
     if (fn) return html + `<div class="empty">${icon('search')}Nessun risultato.</div>`;
@@ -4093,6 +4395,11 @@ VIEWS.day = ({ date, ctx }) => {
   let html = `<p class="muted" style="margin:0 2px 10px">${esc(U.fmtDayLong(date))}${ctx !== 'all' ? ' · ' + esc(ctxLabel(ctx)) : ''}</p>`;
   if (!rs.length) return { title: U.fmtDayMedium(date), html: html + '<p class="empty">Nessuno scontrino in questo giorno.</p>' };
   const money = moneySummary(rs);
+  const dayCheck = rs.filter((r) => Store.needsCheck(r));
+  if (dayCheck.length) {
+    html += `<div class="note warn">${icon('calendar', 'warn')}<div><b>${dayCheck.length} ${dayCheck.length === 1 ? 'data da verificare' : 'date da verificare'}</b><br>Sugli scontrini è letta la data ${esc(U.fmtDate(date))}, diversa dal giorno della foto (o ambigua).
+      <div class="row"><button class="btn small primary" data-act="dayConfirm" data-date="${date}" data-ctx="${esc(ctx)}">${icon('check')} Conferma tutte</button><button class="btn small" data-act="openReview">Controlla</button></div></div></div>`;
+  }
   html += `<div class="row" style="margin-bottom:10px"><span class="grow muted small">${rs.length} ${rs.length === 1 ? 'scontrino' : 'scontrini'}${money ? ' · ' + esc(money) : ''}</span>
     <button class="btn small" data-act="selStart">${icon('select')} Seleziona</button></div>`;
   const groups = ctx === 'all' ? U.groupBy(rs, (r) => r.tripId || INBOX) : new Map([[ctx, rs]]);
@@ -4136,6 +4443,13 @@ function selReceipts() {
   return Store.receipts().filter((r) => s.items.has(r.date) && Store.inCtx(r, s.ctx));
 }
 function selBarHtml() {
+  const ts = topScreen();
+  if (ts && ts.type === 'review' && ts.sel && reviewList().length) {
+    const n = ts.sel.size;
+    return `<div class="selbar"><div class="sel-h"><b>${n} ${n === 1 ? 'selezionato' : 'selezionati'}</b></div>
+      <div class="sel-a"><button class="btn small" data-act="revPhotoDate" ${n ? '' : 'disabled'}>${icon('camera')} Usa data della foto</button>
+      <button class="btn small primary" data-act="revConfirm" ${n ? '' : 'disabled'}>${icon('check')} Conferma date</button></div></div>`;
+  }
   const s = V.sel;
   if (!s) return '';
   const rs = selReceipts();
@@ -4410,7 +4724,7 @@ VIEWS.receipt = (t) => {
   let html = `<div class="viewer"><img data-blob="${p.id}" data-ver="${p.ver || 1}" data-fallback="miss-${p.id}" data-act="zoom" alt="Foto dello scontrino">
     <div id="miss-${p.id}" class="ph-missing hidden">${icon('image')}<br>Foto non presente sul telefono${p.driveId ? ' (è su Google Drive)' : ''}.</div></div>`;
   if (r.photos.length > 1) html += `<div class="dots">${r.photos.map((x, i) => `<button class="${i === pi ? 'on' : ''}" data-act="photoIdx" data-i="${i}">${i + 1}</button>`).join('')}</div>`;
-  html += `<div class="tools"><button class="btn" data-act="cropOpen" data-id="${r.id}" data-pid="${p.id}">${icon('crop')} Ritaglia</button>
+  html += `<div class="tools"><button class="btn" data-act="editOpen" data-id="${r.id}" data-pid="${p.id}">${icon('crop')} Modifica</button>
     <button class="btn" data-act="addPhoto" data-id="${r.id}">${icon('camera')} + Foto</button>
     ${r.photos.length > 1 ? `<button class="btn" data-act="delPhoto" data-id="${r.id}" data-pid="${p.id}">${icon('trash')} Foto</button>` : `<button class="btn" data-act="zoom">${icon('zoom')} Zoom</button>`}</div>`;
 
@@ -4547,11 +4861,13 @@ function postCapture(r, appended) {
     <div><h3>${appended ? 'Foto aggiunta' : 'Scontrino salvato'} ${icon('check', 'ok')}</h3>
     <p>In: <b>${esc(trip ? trip.name : 'Da organizzare')}</b><br>${Store.settings().ocr.engine === 'off' ? '' : 'Data, importo e categoria vengono letti in automatico.'}</p></div></div>
     <div class="stack-btns"><button class="btn primary big" data-act="again">${icon('camera')} Scatta un altro</button>
+    <button class="btn" data-act="edit">${icon('crop')} Modifica bordi e contrasto</button>
     <button class="btn" data-act="more">${icon('plus')} Aggiungi foto a questo scontrino</button>
     <div class="grid2"><button class="btn ghost" data-act="gal">${icon('image')} Dalla galleria</button><button class="btn ghost" data-act="done">Fine</button></div></div>`, {
     acts: {
       again: () => { s.close(); V.captureTarget = null; openCamera(); },
       more: () => { s.close(); V.captureTarget = r.id; openCamera(); },
+      edit: () => { s.close(); ACT.editOpen({ dataset: { id: r.id, pid: p.id } }); },
       gal: () => { s.close(); ACT.gallery(); },
       done: () => s.close(),
     },
@@ -4567,15 +4883,93 @@ function initCaptureInputs() {
   $('#inGallery').addEventListener('change', (e) => handleFiles([...(e.target.files || [])], { gallery: true }));
 }
 
+/* ---------------- date da verificare: conferma in blocco ---------------- */
+ACT.openReview = () => push({ type: 'review' });
+function reviewList() {
+  return Store.receipts().filter((r) => Store.needsCheck(r))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (a.capturedAt || 0) - (b.capturedAt || 0)));
+}
+VIEWS.review = (t) => {
+  const list = reviewList();
+  const ids = new Set(list.map((r) => r.id));
+  if (!t.sel) t.sel = new Set(ids);
+  else [...t.sel].forEach((id) => { if (!ids.has(id)) t.sel.delete(id); });
+  if (!list.length) return { title: 'Date da verificare', html: `<div class="empty">${icon('check', 'ok')}<b>Nessuna data da verificare</b><br>Tutte le date sono confermate.</div>` };
+  let h = `<p class="muted small" style="margin:0 2px 10px">La data letta sullo scontrino è diversa dal giorno in cui hai scattato la foto, oppure è ambigua (es. 03/04). Spunta e conferma: lo scontrino resta nel giorno letto. Con "Usa data della foto" lo sposti nel giorno dello scatto.</p>
+    <div class="row" style="margin-bottom:10px"><span class="grow small"><b>${t.sel.size}</b> di ${list.length} selezionati</span><button class="btn small" data-act="revAll">Tutti</button><button class="btn small" data-act="revNone">Nessuno</button></div>`;
+  for (const [date, rs] of U.groupBy(list, (r) => r.date)) {
+    const n = rs.filter((r) => t.sel.has(r.id)).length;
+    const state = n === rs.length ? 'on' : n ? 'part' : '';
+    h += `<div class="card rlist"><div class="rev-day" data-act="revDay" data-date="${date}"><span class="check ${state === 'on' ? 'on' : ''} ${state === 'part' ? 'part' : ''}">${icon('check')}</span>
+      <div class="grow"><b>${esc(U.fmtDayMedium(date))}</b><span class="muted small"> · ${rs.length} ${rs.length === 1 ? 'scontrino' : 'scontrini'}</span></div></div>`;
+    h += rs.map((r) => {
+      const f = r.flags || {};
+      const ref = Store.refDate(r);
+      const why = f.dateAmbiguous && r.parsed && r.parsed.dateAlt
+        ? `Ambigua: ${U.fmtDate(r.date)} oppure ${U.fmtDate(r.parsed.dateAlt)}`
+        : `Letta ${U.fmtDate(r.date)} · foto del ${U.fmtDate(ref)}`;
+      return `<div class="rrow ${t.sel.has(r.id) ? 'selected' : ''}" data-act="revToggle" data-id="${r.id}">
+        <span class="check ${t.sel.has(r.id) ? 'on' : ''}">${icon('check')}</span>
+        <img class="th" data-blob="${r.photos[0].id}:t" data-ver="${r.photos[0].ver || 1}" alt="">
+        <div class="rmain"><b>${esc(r.merchant || 'Scontrino delle ' + U.fmtTime(r.capturedAt))}</b><span class="wrap">${esc(why)}</span></div>
+        <button class="icon-btn" data-act="revOpen" data-id="${r.id}" aria-label="Apri">${icon('chev')}</button></div>`;
+    }).join('');
+    h += '</div>';
+  }
+  return { title: 'Date da verificare', html: h };
+};
+ACT.revToggle = (el) => { const t = topScreen(); const id = el.dataset.id; if (t.sel.has(id)) t.sel.delete(id); else t.sel.add(id); render(true); };
+ACT.revDay = (el) => {
+  const t = topScreen();
+  const rs = reviewList().filter((r) => r.date === el.dataset.date);
+  const all = rs.every((r) => t.sel.has(r.id));
+  rs.forEach((r) => (all ? t.sel.delete(r.id) : t.sel.add(r.id)));
+  render(true);
+};
+ACT.revAll = () => { const t = topScreen(); reviewList().forEach((r) => t.sel.add(r.id)); render(true); };
+ACT.revNone = () => { topScreen().sel.clear(); render(true); };
+ACT.revOpen = (el, e) => { if (e) e.stopPropagation(); push({ type: 'receipt', id: el.dataset.id, photo: 0 }); };
+async function revApply(kind) {
+  const t = topScreen();
+  const ids = [...t.sel];
+  if (!ids.length) return;
+  const undo = kind === 'photo' ? await Store.usePhotoDate(ids) : await Store.confirmDates(ids);
+  t.sel = null;
+  render(true);
+  toast(kind === 'photo' ? `${undo.length} ${undo.length === 1 ? 'scontrino spostato' : 'scontrini spostati'} al giorno della foto` : `${undo.length} ${undo.length === 1 ? 'data confermata' : 'date confermate'}`, {
+    action: { label: 'Annulla', fn: async () => { await Store.undoDates(undo); render(true); } },
+  });
+}
+ACT.revConfirm = () => revApply('confirm');
+ACT.revPhotoDate = () => revApply('photo');
+ACT.dayConfirm = async (el) => {
+  const { date, ctx } = el.dataset;
+  const d = Store.days(ctx).find((x) => x.date === date);
+  const ids = d ? d.receipts.filter((r) => Store.needsCheck(r)).map((r) => r.id) : [];
+  if (!ids.length) return;
+  const undo = await Store.confirmDates(ids);
+  render(true);
+  toast(`${undo.length} ${undo.length === 1 ? 'data confermata' : 'date confermate'}`, { action: { label: 'Annulla', fn: async () => { await Store.undoDates(undo); render(true); } } });
+};
+
 /* ---------- 14-ui-crop.js ---------- */
 /* =====================================================================
- * ui-crop.js — ritaglio manuale con 4 angoli trascinabili,
- *   rotazione e rilevamento automatico
+ * ui-crop.js — editor della foto: bordi (4 angoli trascinabili,
+ *   rotazione, rilevamento automatico) e contrasto a 6 livelli
+ *   con anteprima immediata
  * ===================================================================== */
 const FULL_QUAD = [[0, 0], [1, 0], [1, 1], [0, 1]];
-const cropState = { previewBase: null, url: null };
+const cropState = { base: null, src: null, urlBordi: null, urlPrev: null, gen: 0, busy: false };
+const LEVEL_HELP = [
+  'Foto così com\'è, solo raddrizzata.',
+  'Colori ravvivati, contrasto leggero.',
+  'Documento: carta bianca, testo naturale.',
+  'Documento: testo più scuro e nitido (consigliato).',
+  'Per scontrini sbiaditi: testo molto marcato.',
+  'Bianco e nero puro: per scontrini molto sbiaditi o con sfondo colorato.',
+];
 
-ACT.cropOpen = async (el) => {
+ACT.editOpen = async (el) => {
   const r = Store.receipt(el.dataset.id);
   const p = r && r.photos.find((x) => x.id === el.dataset.pid);
   if (!p) return;
@@ -4583,35 +4977,80 @@ ACT.cropOpen = async (el) => {
   const src = orig || (await DB.get('blobs', p.id));
   if (!src) return toast('Foto non presente sul telefono', { error: true });
   const useOrig = !!orig;
-  const rotation = useOrig && p.crop ? p.crop.rotation || 0 : 0;
-  const quad = useOrig && p.crop && p.crop.quad ? p.crop.quad.map((q) => q.slice()) : FULL_QUAD.map((q) => q.slice());
+  const crop = p.crop || {};
   const t = toast('Apertura…', { sticky: true });
   try {
     const img = await Img.loadImg(src);
-    cropState.previewBase = Img.scaled(img, 1400);
+    cropState.base = Img.scaled(img, 1400);
     cropState.src = src;
-    push({ type: 'crop', id: r.id, pid: p.id, rotation, quad, useOrig });
-    await cropPreview(rotation);
+    cropState.urlPrev = null;
+    push({
+      type: 'edit', id: r.id, pid: p.id, useOrig, tab: el.dataset.tab || 'bordi',
+      rotation: useOrig ? crop.rotation || 0 : 0,
+      quad: useOrig && crop.quad ? crop.quad.map((q) => q.slice()) : FULL_QUAD.map((q) => q.slice()),
+      level: useOrig ? (crop.level != null ? crop.level : Store.settings().image.level) : 0,
+    });
+    await bordiPreview(topScreen().rotation);
+    if (topScreen().tab === 'contrasto') edPreview();
   } catch (e) { toast(errMsg(e), { error: true }); } finally { t.close(); }
 };
-async function cropPreview(rotation) {
-  const c = Img.rotate(cropState.previewBase, rotation);
+/* compatibilità con il vecchio pulsante "Ritaglia" */
+ACT.cropOpen = ACT.editOpen;
+
+async function bordiPreview(rotation) {
+  const c = Img.rotate(cropState.base, rotation);
   const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
-  if (cropState.url) URL.revokeObjectURL(cropState.url);
-  cropState.url = URL.createObjectURL(blob);
+  if (cropState.urlBordi) URL.revokeObjectURL(cropState.urlBordi);
+  cropState.urlBordi = URL.createObjectURL(blob);
   render(true);
 }
-VIEWS.crop = (t) => {
-  const pts = t.quad;
-  const handles = pts.map((q, i) => `<div class="hd" data-i="${i}" style="left:${q[0] * 100}%;top:${q[1] * 100}%"></div>`).join('');
-  const html = `<div class="crop">
-    <div class="crop-stage" id="cropStage">${cropState.url ? `<img src="${cropState.url}" alt="">` : '<div style="width:260px;height:340px"></div>'}
-      <svg viewBox="0 0 1 1" preserveAspectRatio="none"><polygon id="cropPoly" points="${pts.map((q) => q.join(',')).join(' ')}"/></svg>${handles}</div>
-    <p class="muted small" style="margin:0;text-align:center">Trascina gli angoli sui bordi dello scontrino.</p>
-    <div class="crop-tools"><button class="btn" data-act="cropRot" data-d="-1" aria-label="Ruota a sinistra">${icon('rotl')}</button><button class="btn" data-act="cropRot" data-d="1" aria-label="Ruota a destra">${icon('rotr')}</button>
-      <button class="btn" data-act="cropAuto">Auto</button><button class="btn" data-act="cropFull">Intera</button></div>
-    <div class="crop-actions"><button class="btn" data-act="back">Annulla</button><button class="btn primary" data-act="cropApply">${icon('check')} Applica</button></div></div>`;
-  return { title: 'Ritaglia', html, fullscreen: true, after: bindCropHandles };
+async function edPreview() {
+  const t = topScreen();
+  if (!t || t.type !== 'edit') return;
+  const gen = ++cropState.gen;
+  cropState.busy = true;
+  render(true);
+  try {
+    const blob = await Img.preview(cropState.base, { rotation: t.rotation, quad: isFull(t.quad) ? null : t.quad, level: t.level }, Store.settings().image);
+    if (gen !== cropState.gen) return;
+    if (cropState.urlPrev) URL.revokeObjectURL(cropState.urlPrev);
+    cropState.urlPrev = URL.createObjectURL(blob);
+  } catch (e) { toast(errMsg(e), { error: true }); }
+  if (gen === cropState.gen) { cropState.busy = false; render(true); }
+}
+const isFull = (quad) => quad.every((q, i) => Math.abs(q[0] - FULL_QUAD[i][0]) < 0.003 && Math.abs(q[1] - FULL_QUAD[i][1]) < 0.003);
+
+VIEWS.edit = (t) => {
+  const seg = `<div class="seg" style="width:100%;max-width:520px"><button data-act="edTab" data-tab="bordi" class="${t.tab === 'bordi' ? 'on' : ''}">${icon('crop')} Bordi</button>
+    <button data-act="edTab" data-tab="contrasto" class="${t.tab === 'contrasto' ? 'on' : ''}">${icon('contrast')} Contrasto</button></div>`;
+  let body = '';
+  if (t.tab === 'bordi') {
+    const pts = t.quad;
+    const handles = pts.map((q, i) => `<div class="hd" data-i="${i}" style="left:${q[0] * 100}%;top:${q[1] * 100}%"></div>`).join('');
+    body = `<div class="crop-stage" id="cropStage">${cropState.urlBordi ? `<img src="${cropState.urlBordi}" alt="">` : '<div style="width:260px;height:340px"></div>'}
+        <svg viewBox="0 0 1 1" preserveAspectRatio="none"><polygon id="cropPoly" points="${pts.map((q) => q.join(',')).join(' ')}"/></svg>${handles}</div>
+      <p class="muted small" style="margin:0;text-align:center">Trascina gli angoli sui bordi dello scontrino.</p>
+      <div class="crop-tools"><button class="btn" data-act="cropRot" data-d="-1" aria-label="Ruota a sinistra">${icon('rotl')}</button><button class="btn" data-act="cropRot" data-d="1" aria-label="Ruota a destra">${icon('rotr')}</button>
+        <button class="btn" data-act="cropAuto">Auto</button><button class="btn" data-act="cropFull">Intera</button></div>`;
+  } else {
+    body = `<div class="prev-stage">${cropState.urlPrev ? `<img src="${cropState.urlPrev}" alt="Anteprima">` : ''}${cropState.busy ? `<div class="prev-busy">${icon('sync', 'spin')}</div>` : ''}</div>
+      <div class="levels">${Img.LEVELS.map((l) => `<button class="lvl ${l.id === t.level ? 'on' : ''}" data-act="edLevel" data-l="${l.id}"><span class="sw sw${l.id}"></span>${esc(l.label)}</button>`).join('')}</div>
+      <p class="muted small" style="margin:0;text-align:center">${esc(LEVEL_HELP[t.level] || '')}</p>`;
+  }
+  const note = t.useOrig ? '' : '<p class="small muted" style="margin:0;text-align:center">L\'originale non è più disponibile: le modifiche partono dalla foto già elaborata.</p>';
+  const html = `<div class="crop">${seg}${body}${note}
+    <div class="crop-actions"><button class="btn" data-act="back">Annulla</button><button class="btn primary" data-act="edApply">${icon('check')} Applica</button></div></div>`;
+  return { title: 'Modifica foto', html, fullscreen: true, after: t.tab === 'bordi' ? bindCropHandles : null };
+};
+ACT.edTab = (el) => {
+  const t = topScreen();
+  t.tab = el.dataset.tab;
+  if (t.tab === 'contrasto') edPreview(); else render(true);
+};
+ACT.edLevel = (el) => {
+  const t = topScreen();
+  t.level = Number(el.dataset.l);
+  edPreview();
 };
 function bindCropHandles(view) {
   const stage = $('#cropStage', view);
@@ -4646,7 +5085,7 @@ ACT.cropRot = async (el) => {
   if (d > 0) t.quad = [q[3], q[0], q[1], q[2]].map(([x, y]) => [1 - y, x]); // orario
   else t.quad = [q[1], q[2], q[3], q[0]].map(([x, y]) => [y, 1 - x]); // antiorario
   t.rotation = (((t.rotation || 0) + d) % 4 + 4) % 4;
-  await cropPreview(t.rotation);
+  await bordiPreview(t.rotation);
 };
 ACT.cropFull = () => { const t = topScreen(); t.quad = FULL_QUAD.map((q) => q.slice()); render(true); };
 ACT.cropAuto = async () => {
@@ -4658,16 +5097,15 @@ ACT.cropAuto = async () => {
     render(true);
   } catch (e) { toast(errMsg(e), { error: true }); }
 };
-ACT.cropApply = async () => {
+ACT.edApply = async () => {
   const t = topScreen();
   const tt = toast('Elaborazione…', { sticky: true });
   try {
-    const isFull = t.quad.every((q, i) => Math.abs(q[0] - FULL_QUAD[i][0]) < 0.003 && Math.abs(q[1] - FULL_QUAD[i][1]) < 0.003);
-    const crop = { rotation: t.rotation || 0, quad: isFull ? null : t.quad };
+    const crop = { rotation: t.rotation || 0, quad: isFull(t.quad) ? null : t.quad, level: t.level };
     const proc = await Img.reprocess(cropState.src, crop, Store.settings().image);
-    await Store.replacePhotoImage(t.id, t.pid, proc, t.useOrig ? crop : { rotation: 0, quad: null });
+    await Store.replacePhotoImage(t.id, t.pid, proc, t.useOrig ? crop : { rotation: 0, quad: null, level: 0 });
     tt.close();
-    toast('Ritaglio applicato');
+    toast('Foto aggiornata');
     back();
   } catch (e) { tt.close(); toast(errMsg(e), { error: true }); }
 };
@@ -4830,12 +5268,13 @@ CHG.expRate = async (el) => {
 ACT.expCheck = () => {
   const x = expState();
   const list = expReceipts(x).filter((r) => Store.needsCheck(r, x.amounts));
-  const s = Sheet.open(`<h3>Da verificare</h3><div class="rlist">${list.map((r) => {
+  const nDates = list.filter((r) => (r.flags || {}).dateCheck || (r.flags || {}).dateAmbiguous).length;
+  const s = Sheet.open(`<h3>Da verificare</h3>${nDates ? `<button class="btn primary block" data-act="bulk" style="margin-bottom:10px">${icon('check')} Conferma le date in blocco (${nDates})</button>` : ''}<div class="rlist">${list.map((r) => {
     const f = r.flags || {};
     const why = [f.dateAmbiguous ? 'data ambigua' : '', f.dateCheck ? 'data diversa dal giorno della foto' : '', x.amounts && f.amountCheck ? 'importo incerto' : '', x.amounts && f.amountMissing ? 'importo non letto' : ''].filter(Boolean).join(', ');
     return `<div class="rrow" data-act="open" data-id="${r.id}"><img class="th" data-blob="${r.photos[0].id}:t" data-ver="${r.photos[0].ver || 1}" alt=""><div class="rmain"><b>${esc(r.merchant || 'Scontrino')} · ${esc(U.fmtDate(r.date))}</b><span>${esc(why)}</span></div>${icon('chev', 'muted')}</div>`;
   }).join('')}</div>`, {
-    acts: { open: (el) => { s.close(); push({ type: 'receipt', id: el.dataset.id, photo: 0 }); } },
+    acts: { open: (el) => { s.close(); push({ type: 'receipt', id: el.dataset.id, photo: 0 }); }, bulk: () => { s.close(); push({ type: 'review' }); } },
   });
 };
 ACT.expAttach = () => { const i = $('#inAttach'); i.value = ''; i.click(); };
@@ -4957,14 +5396,16 @@ function sw(path, label, help, checked) {
 function fld(path, label, value, { type = 'text', placeholder = '', help = '', attrs = '' } = {}) {
   return `<label class="field"><span>${label}</span><input type="${type}" value="${esc(value || '')}" placeholder="${esc(placeholder)}" data-chg="set" data-path="${path}" ${attrs}>${help ? `<small>${help}</small>` : ''}</label>`;
 }
-function sel(path, label, value, options, help = '') {
-  return `<label class="field"><span>${label}</span><select data-chg="set" data-path="${path}">${options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>${help ? `<small>${help}</small>` : ''}</label>`;
+function sel(path, label, value, options, help = '', num = false) {
+  return `<label class="field"><span>${label}</span><select data-chg="set" data-path="${path}" ${num ? 'data-num="1"' : ''}>${options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>${help ? `<small>${help}</small>` : ''}</label>`;
 }
 CHG.set = async (el) => {
   const path = el.dataset.path;
   let v = el.type === 'checkbox' ? el.checked : el.value;
   if (typeof v === 'string') v = v.trim();
+  if (el.dataset.num) v = Number(v);
   await Store.setSetting(path, v);
+  if (path === 'image.keepOriginalDays') { const r = await Store.purgeOriginals(); if (r.count) toast(`Eliminati ${r.count} originali (${U.fmtBytes(r.freed)})`); }
   if (path === 'drive.enabled') {
     if (v) { Drive.loadGIS().catch(() => {}); if (Drive.hasToken()) await Sync.resyncAll(); }
     else await Sync.purgeDrive();
@@ -4998,9 +5439,10 @@ VIEWS.settings = () => {
 
   h += `<div class="card"><h2>Foto</h2>
     ${sw('image.autoCrop', 'Ritaglio automatico', 'Rileva i bordi dello scontrino e corregge la prospettiva', s.image.autoCrop)}
-    ${sw('image.keepOriginal', 'Conserva la foto originale', 'Permette di rifare il ritaglio (occupa più spazio)', s.image.keepOriginal)}
-    <div class="grid2" style="margin-top:10px">${sel('image.filter', 'Filtro', s.image.filter, [['doc', 'Documento (consigliato)'], ['color', 'Colore'], ['none', 'Nessuno']])}
-    ${sel('image.quality', 'Qualità', s.image.quality, [['standard', 'Standard'], ['alta', 'Alta']])}</div></div>`;
+    <div style="margin-top:10px">${sel('image.level', 'Contrasto predefinito', s.image.level, Img.LEVELS.map((l) => [l.id, `${l.id} · ${l.long || l.label}${l.id === 3 ? ' (consigliato)' : ''}`]), 'Puoi cambiarlo per ogni foto con "Modifica".', true)}
+    <div class="grid2">${sel('image.quality', 'Qualità', s.image.quality, [['standard', 'Standard'], ['alta', 'Alta']])}
+    ${sel('image.keepOriginalDays', 'Conserva originali', s.image.keepOriginalDays, [[0, 'No'], [1, '1 giorno'], [7, '7 giorni'], [30, '30 giorni'], [-1, 'Sempre']], '', true)}</div>
+    <p class="small muted" style="margin:0">Standard: circa 230 DPI sugli scontrini, testo nitido e foto leggere (~60–120 KB). L'originale serve solo per rifare bordi e contrasto; dopo il periodo scelto viene eliminato.</p></div></div>`;
 
   h += `<div class="card"><h2>Lettura automatica (OCR)</h2>
     ${sel('ocr.engine', 'Motore', s.ocr.engine, [['auto', 'Automatico: Google se collegato, altrimenti nel telefono'], ['google', 'Solo Google (più preciso, serve Drive)'], ['local', 'Solo nel telefono (anche offline)'], ['off', 'Disattivata']])}
@@ -5040,8 +5482,10 @@ VIEWS.settings = () => {
     <p class="small muted" style="margin:8px 0 0">Su iPhone scegli "Salva su File" → iCloud Drive. Consigliata una cartella "Rimborsi".</p></div>`;
 
   // Spazio
-  h += `<div class="card"><h2>Spazio sul telefono</h2><p class="small" id="storageInfo">Calcolo…</p>
-    <button class="btn block" data-act="archivePick">${icon('download')} Libera spazio da una trasferta…</button></div>`;
+  h += `<div class="card"><h2>Spazio sul telefono</h2><p class="small" id="storageInfo">Calcolo…</p><dl class="kv small" id="storageDetail"></dl>
+    <div class="stack-btns" style="margin-top:10px"><button class="btn" data-act="optimize">${icon('image')} Alleggerisci le foto già salvate</button>
+    <button class="btn" data-act="purgeOrig">${icon('trash')} Elimina gli originali ora</button>
+    <button class="btn" data-act="archivePick">${icon('download')} Libera spazio da una trasferta…</button></div></div>`;
 
   h += `<div class="card"><h2>Informazioni</h2><dl class="kv"><dt>Versione</dt><dd>${esc(APP_VERSION)}</dd><dt>Scontrini</dt><dd>${Store.receipts().length}</dd><dt>Trasferte</dt><dd>${Store.trips().length}</dd>
     <dt>Installata</dt><dd>${Drive.isStandalone() ? 'sì (schermata Home)' : 'no, aperta nel browser'}</dd></dl>
@@ -5055,6 +5499,10 @@ async function fillStorage() {
     const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
     const pers = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false;
     el.innerHTML = `${est ? `Usati ${U.fmtBytes(est.usage || 0)}${est.quota ? ` su ${U.fmtBytes(est.quota)} disponibili` : ''}. ` : ''}${pers ? 'Archiviazione <b>persistente</b>: il browser non cancella i dati.' : 'Archiviazione <b>non persistente</b>: installa l\'app in Home e fai backup regolari.'}`;
+    const st = await Store.storageStats();
+    const dl = $('#storageDetail');
+    if (dl) dl.innerHTML = `<dt>Foto</dt><dd>${U.fmtBytes(st.photos)} (${st.nPhotos}${st.nPhotos ? ', media ' + U.fmtBytes(st.photos / st.nPhotos) : ''})</dd>
+      <dt>Originali</dt><dd>${U.fmtBytes(st.originals)} (${st.nOriginals})</dd><dt>Miniature</dt><dd>${U.fmtBytes(st.thumbs)}</dd>${st.pdf ? `<dt>PDF in coda</dt><dd>${U.fmtBytes(st.pdf)}</dd>` : ''}`;
   } catch (e) { el.textContent = ''; }
 }
 ACT.ocrNow = () => { Sync.retryOcrWaiting(); toast('Lettura avviata'); };
@@ -5241,11 +5689,28 @@ function welcome() {
   });
 }
 
+ACT.optimize = async () => {
+  if (!(await confirmSheet({ title: 'Alleggerire le foto già salvate?', html: 'Le foto vengono ricompresse con la nuova qualità (testo nitido, file molto più leggeri). Date, importi e cartelle non cambiano.' + (Store.driveOn() ? ' Anche le copie su Google Drive verranno aggiornate.' : '') + '<br><br>Consigliato: salva prima un backup.', ok: 'Alleggerisci' }))) return;
+  const t = toast('Ottimizzazione…', { sticky: true });
+  try {
+    const r = await Store.optimizePhotos((i, n) => t.update(`Ottimizzazione foto ${i} di ${n}…`));
+    t.close();
+    toast(r.changed ? `${r.changed} foto alleggerite: da ${U.fmtBytes(r.before)} a ${U.fmtBytes(r.after)}` : 'Le foto erano già ottimizzate', { timeout: 7000 });
+  } catch (e) { t.close(); toast(errMsg(e), { error: true }); }
+  render(true);
+};
+ACT.purgeOrig = async () => {
+  if (!(await confirmSheet({ title: 'Eliminare gli originali?', html: 'Le foto elaborate restano. Senza originale potrai ancora modificare bordi e contrasto, ma partendo dalla foto già elaborata.', ok: 'Elimina originali', danger: true }))) return;
+  const r = await Store.purgeOriginals({ all: true });
+  toast(r.count ? `Eliminati ${r.count} originali: liberati ${U.fmtBytes(r.freed)}` : 'Nessun originale da eliminare');
+  render(true);
+};
+
 /* ---------- 17-app.js ---------- */
 /* =====================================================================
  * app.js — avvio
  * ===================================================================== */
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 function registerSW() {
   if (!('serviceWorker' in navigator)) return;
@@ -5288,6 +5753,8 @@ function registerSW() {
       navigator.storage.persisted().then((p) => { if (!p) navigator.storage.persist().catch(() => {}); }).catch(() => {});
     }
     if (!Store.settings().ui.onboarded) setTimeout(welcome, 400);
+    // originali oltre il periodo scelto: eliminati in background (servono solo per modificare la foto)
+    setTimeout(() => { Store.purgeOriginals().then(() => render()).catch(() => {}); }, 5000);
   } catch (e) {
     console.error(e);
     $('#view').innerHTML = `<div class="card"><h3>Impossibile avviare l'app</h3><p class="muted">${esc(e && e.message ? e.message : String(e))}</p>

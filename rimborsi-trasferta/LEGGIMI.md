@@ -1,4 +1,4 @@
-# Rimborsi Trasferta – istruzioni
+# Rimborsi Trasferta – istruzioni (versione 1.1)
 
 Web app gratuita per fotografare gli scontrini in trasferta, archiviarli giorno per giorno, organizzarli in cartelle per trasferta e generare il PDF A4 del rimborso spese analitico, con gli estratti conto in coda se vuoi.
 
@@ -84,15 +84,46 @@ Il PDF contiene:
 - gli estratti conto, se aggiunti;
 - "Pagina n di N" su tutte le pagine.
 
+### Modificare una foto (bordi e contrasto)
+
+Dopo lo scatto tocca **Modifica bordi e contrasto**. Lo stesso editor si apre anche dal pulsante **Modifica** dentro ogni scontrino.
+- **Bordi**: trascina i 4 angoli sui bordi dello scontrino oppure tocca *Auto*. Con le frecce puoi ruotare la foto.
+- **Contrasto**: 6 livelli con anteprima immediata:
+  - *Originale*;
+  - *Colore*;
+  - *Leggero*;
+  - *Medio* (consigliato);
+  - *Forte*, per gli scontrini sbiaditi;
+  - *Bianco e nero*.
+- Tocca **Applica**. Se lo scontrino non è ancora stato letto, la lettura riparte da sola; se è su Google Drive, anche la copia lì viene aggiornata.
+
+Il livello di contrasto predefinito si sceglie in Impostazioni → Foto.
+
+### Date da verificare
+
+Quando la data letta sullo scontrino è diversa dal giorno della foto (es. scontrino del 6 ottobre fotografato il 30 ottobre) o è ambigua (03/04), lo scontrino è segnato "da verificare". In Archivio compare la scheda **Date da verificare**: elenca gli scontrini giorno per giorno, già tutti spuntati.
+- **Conferma date**: gli scontrini restano nel giorno letto.
+- **Usa data della foto**: gli scontrini spuntati passano al giorno dello scatto.
+
+Puoi togliere la spunta ai singoli scontrini o a interi giorni, e ogni operazione si può annullare. Dentro un giorno c'è anche il pulsante **Conferma tutte**.
+
 ## 6. Backup su iCloud
 
 **Impostazioni → Backup → Salva backup su iCloud…** → tutto, solo le novità o una trasferta → **Salva su iCloud** → *Salva su File* → *iCloud Drive*. Se vuoi, il backup può essere cifrato con password. Per il ripristino usa **Ripristina da file…**: puoi unire i dati a quelli attuali oppure sostituirli. L'app ti ricorda di fare il backup quando chiudi una trasferta e, se non usi Drive, quando ci sono dati non salvati da più di 2 giorni.
 
-**Liberare spazio**: dal menu di una trasferta già al sicuro (su Drive o in un backup recente) puoi togliere le foto dal telefono. Miniature e dati restano.
+**Spazio occupato dalle foto**:
+- *Foto leggere*: dalla versione 1.1 ogni scontrino pesa circa 60–120 KB. È salvato a circa 230 DPI, con il testo reso più nitido e lo sfondo bianco pulito.
+- *Originali*: l'originale della foto serve solo per rifare bordi e contrasto. Viene eliminato in automatico dopo 7 giorni; puoi scegliere un periodo diverso in Impostazioni → Foto → Conserva originali.
+- *Foto già salvate*: in Impostazioni → Spazio sul telefono trovi lo spazio usato e due pulsanti, **Alleggerisci le foto già salvate** ed **Elimina gli originali ora**.
+- *Liberare spazio da una trasferta*: dal menu di una trasferta già al sicuro (su Drive o in un backup recente) puoi togliere le foto dal telefono. Miniature e dati restano.
 
-## 7. Aggiornare l'app
+## 7. Aggiornare l'app (senza perdere i dati)
 
-Carica su GitHub i nuovi file al posto dei vecchi, con gli stessi nomi. Alla riapertura l'app mostra "Nuova versione disponibile → Aggiorna". Se modifichi il codice, cambia `VERSION` in `sw.js`.
+1. Su GitHub apri la cartella dove si trova `index.html`.
+2. **Add file → Upload files**, trascina tutti i nuovi file e le cartelle `icons` e `lib`. I file con lo stesso nome vengono sostituiti. Poi **Commit changes**.
+3. Dopo 1–2 minuti apri l'app **dall'icona sulla Home**: compare "È disponibile una nuova versione" → **Aggiorna**.
+
+Scontrini, trasferte, impostazioni e collegamento a Drive restano sul telefono e non vengono toccati. Non cambiare l'indirizzo o la cartella su GitHub. Se modifichi il codice, cambia `VERSION` in `sw.js`.
 
 ## 8. Checklist di prova
 
@@ -113,3 +144,4 @@ Carica su GitHub i nuovi file al posto dei vecchi, con gli stessi nomi. Alla ria
 - **Tracciabilità**: se segni (o l'app riconosce) un pagamento in **contanti** per vitto, alloggio o taxi in Italia, compare un avviso. Per queste spese l'esclusione del rimborso dal reddito richiede il pagamento tracciabile. L'avviso è un promemoria e non sostituisce il parere del commercialista.
 - **Lettura nel telefono**: al primo uso scarica circa 10 MB (Tesseract.js da jsDelivr), poi funziona anche offline.
 - **Date ambigue** (es. 03/04): l'app usa il paese della trasferta e la data della foto. Se resta il dubbio, chiede conferma con un tocco.
+- **Date con il mese in lettere**: l'app le riconosce in italiano, inglese, francese, tedesco, spagnolo, portoghese, olandese e turco, sia per esteso sia abbreviate. Vale anche con il punto, con "de"/"of" e senza anno. Esempi: 6 ott 2026, 6 Oct 2026, October 6th, 2026, 6 de octubre de 2026, 06.Okt.2026, 06-OCT-26, 6 OTT 13:42. Riconosce anche date cinesi e giapponesi (2026年10月6日) e corregge errori di lettura tipici come 0CT al posto di OCT.
